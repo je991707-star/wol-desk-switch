@@ -13,28 +13,29 @@
 │ Android 7.0 / 7.1    │                                                    │                    │
 │                      │   手機主動輪詢：每 5 秒 GET /health (TCP 47800)      │ 輕量 Agent 服務     │
 │ [關機] 開機          │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP)      │
-│ [開機中] 開機中…      │   長按 2 秒確認：POST /power/shutdown (X-Token)    │ /health            │
+│ [開機中] 開機中…      │   長按 2 秒確認：POST /power/shutdown (X-API-Key)  │ /health            │
 │ [已開機] 長按關機     │                                                    │ /power/shutdown    │
-│ [關機中] 關機中…      │                                                    │ /power/cancel      │
+│ [關機中] 關機中…      │   配對：Windows GUI 顯示 QR Code → 手機掃描填入     │ /power/cancel      │
 └──────────────────────┘                                                    └────────────────────┘
 ```
 
-只有兩個元件：
+元件組成：
 
-1. **手機 App**：全螢幕常亮的單一大按鈕開關機介面。手機只是 Client，主動輪詢主機狀態。
-2. **主機 Agent**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health` 與電源控制請求。
+1. **手機 App（`android/`）**：淺色 HTML + CSS（WebView）全螢幕常亮單一大按鈕介面，支援掃描 QR Code 填入 API Key 與 MAC。
+2. **主機 Agent 服務（`agent/`）**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health` 與電源控制請求。
+3. **主機 QR Code 小工具（`agent-gui/`）**：原生淺色 Windows GUI，讀取設定檔並顯示包含 API Key、MAC 與主機名稱的配對 QR Code。
 
 ---
 
-## 2. 手機畫面（單一大按鈕，四種狀態自動切換）
+## 2. 手機畫面（淺色單一大按鈕，四種狀態自動切換）
 
-畫面上只保留一顆中央大按鈕，依狀態切換顯示文字與行為：
+整體採淺暖灰白配色（避免舊 LCD 螢幕在深色背景出現老化亮點），主畫面右上角直接提供「設定」按鈕，中央僅保留一顆大按鈕：
 
 | 主機狀態 | 判斷方式 | 按鈕文字與行為 |
 |---|---|---|
 | **關機（OFF）** | 連續 3 次 `GET /health` 失敗（或初始尚未連線） | **「開機」**；單擊震動並送出 WOL Magic Packet |
 | **開機中（BOOTING）** | 按下開機後 120 秒內，`/health` 尚未回應 200 且 MAC 相符 | **「開機中…」** + 經過秒數；超過 120 秒回到 OFF 並顯示「開機失敗」 |
-| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **「已開機（長按關機）」**；長按 2 秒並於確認對話框按「確定」才送出關機指令 |
+| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **「已開機／長按關機」**；長按 2 秒並於確認對話框按「確定」才送出關機指令 |
 | **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | **「關機中…」** + 經過秒數；連續 3 次 `/health` 失敗回到 OFF；超過 120 秒仍成功回到 ONLINE 並顯示「關機失敗」 |
 
 ---
@@ -57,7 +58,7 @@
 - Windows 大更新後可能會重灌網卡驅動、重設上述選項，WOL 突然失效時先回來檢查這裡。
 
 ### 3.3 路由器
-- 記下主機 MAC（`ipconfig /all` 的「實體位址」）。**可選擇設定固定 IP，或留空讓 App 用 MAC 查 ARP 自動找出主機 IP**（見 §4.4）。
+- 記下主機 MAC（`ipconfig /all` 的「實體位址」，或透過 QR Code 掃描自動填入）。**可選擇設定固定 IP，或留空讓 App 用 MAC 查 ARP 自動找出主機 IP**（見 §4.4）。
 - InFocus A3 **只支援 2.4GHz Wi-Fi**，確認 2.4GHz 有開。
 - 手機不要連訪客網路，並關閉「AP 隔離／無線用戶端隔離」，否則 Wi-Fi 上的廣播送不到有線的主機。
 
@@ -71,11 +72,10 @@
 - 準備 micro-USB 充電器與手機支架。
 
 ### 3.5 驗收：用 A3 實測
-在 A3 上安裝 App，輸入主機 MAC，實際測試：
+在 A3 上安裝 App，掃描 Windows GUI 的 QR Code 或輸入 MAC 與 API Key，實際測試：
 1. 主機從 Windows 正常關機。
-2. 用 A3 送出 WOL → 主機開機。
-
-這一步同時驗證了主機設定和「Wi-Fi → 有線」的廣播路徑。
+2. 用 A3 送出 WOL → 主機開機並自動偵測為已開機。
+3. 長按關機並確認 → 主機 10 秒後關機。
 
 ---
 
@@ -85,32 +85,35 @@
 
 | 項目 | 選擇 |
 |---|---|
-| 語言／UI | Kotlin + Jetpack Compose |
+| 語言／UI | Kotlin + WebView（本地淺色 HTML + CSS + ES5 JS） |
+| QR Code 掃描 | `zxing-android-embedded`（純離線，不依賴 Google Play Services） |
 | 網路 | 標準函式庫 `DatagramSocket`（WOL／ARP 掃描）與 `HttpURLConnection`（`/health`、`/power/shutdown`） |
 | JSON | kotlinx.serialization |
-| 設定儲存 | DataStore（`List<Host>`：主機名稱、MAC、固定 IP、廣播覆寫、Token、開機逾時、快取 IP） |
+| 設定儲存 | DataStore（`List<Host>`：主機名稱、MAC、固定 IP、廣播覆寫、API Key、開機逾時、快取 IP） |
 | 架構 | 單一 ViewModel + StateFlow + Pure Kotlin 狀態機 reducer，不使用 Room、Hilt、Retrofit |
 
 ### 4.2 檔案結構
 
 ```
-android/app/src/main/java/com/wol/app/
-├── MainActivity.kt              # 全螢幕沉浸模式、FLAG_KEEP_SCREEN_ON、右上角長按 2 秒進設定
-├── HostViewModel.kt             # 輪詢協調、IP 解析、WOL 與關機呼叫
-├── state/HostStateMachine.kt    # Pure Kotlin 四狀態機 reducer
-├── wol/
-│   ├── MacAddress.kt            # MAC 格式驗證與正規化（大寫、: 分隔、補齊前導 0）
-│   └── MagicPacket.kt           # 送 WOL（UDP 9 / 7 + MulticastLock）
-├── network/
-│   ├── AgentModels.kt           # /health 與關機結果資料模型
-│   ├── NetworkMath.kt           # DHCP little-endian 與廣播位址／子網計算
-│   ├── ArpParser.kt             # /proc/net/arp 解析
-│   └── HostDiscovery.kt         # ARP 解析（60 秒掃描節流）、GET /health、POST /power/shutdown
-├── ui/
-│   ├── PowerButtonScreen.kt     # 單一大按鈕（四種狀態 + 長按 2 秒關機確認對話框）
-│   ├── SettingsScreen.kt        # 設定頁 + 目前解析 IP 與最後一次 /health 除錯顯示
-│   └── theme/Theme.kt
-└── data/Settings.kt             # DataStore（List<Host>）
+android/app/src/main/
+├── assets/ui/
+│   ├── index.html               # 淺色主畫面（單一大按鈕 + 設定按鈕）與設定頁
+│   ├── style.css                # 淺暖灰白樣式（相容 Android 7.0 WebView）
+│   └── app.js                   # ES5 互動、長按 2 秒關機與 AndroidBridge 橋接
+└── java/com/wol/app/
+    ├── MainActivity.kt          # 全螢幕沉浸、FLAG_KEEP_SCREEN_ON、WebView 橋接與 QR 掃描啟動
+    ├── HostViewModel.kt         # 輪詢協調、IP 解析、WOL 與關機呼叫
+    ├── state/HostStateMachine.kt# Pure Kotlin 四狀態機 reducer
+    ├── wol/
+    │   ├── MacAddress.kt        # MAC 格式驗證與正規化（大寫、: 分隔、補齊前導 0）
+    │   ├── MagicPacket.kt       # 送 WOL（UDP 9 / 7 + MulticastLock）
+    │   └── PairingQrParser.kt   # 配對 QR Code（JSON 或純文字 API Key）解析
+    ├── network/
+    │   ├── AgentModels.kt       # /health 與關機結果資料模型
+    │   ├── NetworkMath.kt       # DHCP little-endian 與廣播位址／子網計算
+    │   ├── ArpParser.kt         # /proc/net/arp 解析
+    │   └── HostDiscovery.kt     # ARP 解析（60 秒掃描節流）、GET /health、POST /power/shutdown
+    └── data/Settings.kt         # DataStore（List<Host>）
 ```
 
 ### 4.3 送出 WOL
@@ -144,8 +147,8 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 ```
 
 - **輪詢**：每 5 秒送一次 `GET http://<ip>:47800/health`（逾時 2 秒）。
-- **關機**：在 `ONLINE` 長按大按鈕 2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-Token`，逾時 3 秒）。
-  - 回應 `401`：顯示「Token 錯誤」，維持 `ONLINE`。
+- **關機**：在 `ONLINE` 長按大按鈕 2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-API-Key`，逾時 3 秒）。
+  - 回應 `401`：顯示「API Key 錯誤」，維持 `ONLINE`。
   - 連線失敗：顯示錯誤訊息，維持 `ONLINE`。
 
 ### 4.6 螢幕保持與使用方式
@@ -154,32 +157,31 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 |---|---|
 | 螢幕常亮 | `FLAG_KEEP_SCREEN_ON`；搭配開發者選項「充電時保持螢幕開啟」 |
 | 全螢幕 | 沉浸式隱藏狀態列與導覽列 |
-| 亮度 | 不在 App 內強制調整亮度，由手機系統亮度自行控制 |
-| 進入設定 | 主畫面右上角長按 2 秒，避免誤觸 |
+| 配色與亮度 | 淺暖灰白介面（遮蔽 LCD 老化亮點）；由系統自行控制亮度 |
+| 進入設定 | 主畫面右上角直接點擊「設定」按鈕 |
 | 擺放 | 手機支架，接充電器 |
 
 **電池注意**：手機長期插電、電量維持 100%，電池容易老化甚至膨脹，舊手機尤其要注意。可以用定時智慧插座讓它充放電循環，並定期檢查有沒有鼓起來。
 
 ---
 
-## 5. 主機 Agent（`agent/`）
+## 5. 主機 Agent（`agent/`）與配對 GUI（`agent-gui/`）
 
 ### 5.1 技術架構
 
-- **.NET 10 LTS** Worker Service + ASP.NET Core Minimal API，以 Windows 服務執行（`UseWindowsService`）。
-- 發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。
-- **純被動模式**：不發送任何 UDP 廣播、多播封包，亦不啟用 mDNS 或任何服務探索。
+- **背景服務（`agent/`）**：.NET 10 LTS Worker Service + ASP.NET Core Minimal API，以 Windows 服務執行（`UseWindowsService`），發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。**純被動模式**：不發送任何 UDP 廣播、多播或 mDNS 封包。
+- **配對 GUI（`agent-gui/`）**：.NET 10 WinForms 原生淺色桌面小工具（`WolAgentGui.exe`），讀取 `C:\Program Files\WolAgent\appsettings.json` 的 `ApiKey` 與主機實體乙太網卡 MAC，產生配對 QR Code（`{"apiKey":"...","mac":"...","hostname":"..."}`）供手機直接掃描。
 
 ### 5.2 API（監聽 `0.0.0.0:47800`）
 
 | Method | Path | 驗證 | 說明 |
 |---|---|---|---|
 | `GET` | `/health` | 無 | 回傳 `{ "hostname": "...", "mac": "AA:BB:CC:DD:EE:FF", "uptimeSec": 123 }` |
-| `POST` | `/power/shutdown` | `X-Token` | 執行 `shutdown /s /t 10`（10 秒後關機） |
-| `POST` | `/power/cancel` | `X-Token` | 執行 `shutdown /a`（取消已排程的關機） |
+| `POST` | `/power/shutdown` | `X-API-Key` | 執行 `shutdown /s /t 10`（10 秒後關機） |
+| `POST` | `/power/cancel` | `X-API-Key` | 執行 `shutdown /a`（取消已排程的關機） |
 
 - `mac` 自動取自「有預設閘道、狀態為 Up 的實體乙太網路卡」；亦可在 `appsettings.json` 的 `Mac` 欄位手動指定。
-- `install.ps1` 以系統管理員權限將執行檔安裝至 `C:\Program Files\WolAgent\`、首次安裝自動產生隨機 Token 寫入 `appsettings.json` 並顯示於畫面、以 `sc.exe` 註冊自動啟動且異常自動重啟的服務、並建立僅限「私人（Private）」網路設定檔的 TCP 47800 防火牆規則。
+- `install.ps1` 以系統管理員權限將 `WolAgent.exe`（與已發佈的 `WolAgentGui.exe`）安裝至 `C:\Program Files\WolAgent\`、首次安裝自動產生隨機 API Key 寫入 `appsettings.json` 並顯示於畫面、以 `sc.exe` 註冊自動啟動且異常自動重啟的服務、並建立僅限「私人（Private）」網路設定檔的 TCP 47800 防火牆規則。
 - `uninstall.ps1` 停止並移除服務、防火牆規則與安裝目錄。
 
 ---
@@ -195,13 +197,8 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 | 階段 | 內容 |
 |---|---|
 | **Phase 0** | 主機 BIOS / Realtek 網卡 WOL 設定與區網廣播驗證 |
-| **Phase 1（目前範圍）** | 手機 App（WOL 開機、`/health` 偵測、長按關機、固定 IP／ARP 解析與除錯顯示）+ Windows Agent 服務（`/health`、`/power/shutdown`、`/power/cancel`） |
+| **Phase 1（目前範圍）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 掃描 API Key、固定 IP／ARP 解析與除錯顯示）+ Windows Agent 服務 + Windows QR Code GUI |
 | **後續擴充** | 多台主機切換 UI 或其他依需求新增的功能 |
-
-**目前完成條件**
-- 主機關機時點擊開機鍵，成功通電並於 Agent 啟動後由「開機中…」自動變為「已開機（長按關機）」。
-- 主機開機時長按 2 秒並按「確定」，主機於 10 秒後關機，手機畫面由「關機中…」回到「開機」。
-- Token 錯誤時提示「Token 錯誤」並維持在線；主機更換 DHCP IP 時可由 ARP 重新找到並恢復偵測。
 
 ---
 

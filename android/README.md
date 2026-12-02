@@ -3,12 +3,14 @@
 專為閒置 Android 7.x 手機（如 InFocus A3）設計的桌上型 Wake-on-LAN 開關機 App。
 
 - **最低系統版本**：Android 7.0（`minSdk = 24`）
-- **架構**：Kotlin + Jetpack Compose + Lifecycle/ViewModel + Coroutines + DataStore + kotlinx.serialization
+- **介面**：淺暖灰白 HTML + CSS（WebView 本地載入，掩蓋老舊 LCD 亮點）
 - **核心功能**：
   - 單一大按鈕操作：「開機」「開機中…」「已開機（長按關機）」「關機中…」
+  - 主畫面右上角直接點擊「設定」進入設定頁
+  - 設定頁內建離線 QR Code 掃描（掃描 Windows GUI 畫面自動填入 API Key 與 MAC）
   - WOL Magic Packet 廣播（UDP port 9 / 7 + `WifiManager.MulticastLock`）
   - 主動輪詢 Windows Agent `GET http://<ip>:47800/health`（每 5 秒、逾時 2 秒）
-  - 長按 2 秒 + 確認對話框送出 `POST http://<ip>:47800/power/shutdown`（帶 `X-Token`、逾時 3 秒）
+  - 長按 2 秒 + 確認對話框送出 `POST http://<ip>:47800/power/shutdown`（帶 `X-API-Key`、逾時 3 秒）
   - 支援「固定 IP」或自動查 `/proc/net/arp`（先讀表、找不到才掃描、60 秒節流）
   - 全螢幕沉浸模式與 `FLAG_KEEP_SCREEN_ON`
 
@@ -54,18 +56,13 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 ---
 
-## 3. 設定方式與除錯
+## 3. 設定方式與配對
 
-1. **進入設定頁**：長按主畫面右上角 **2 秒**（未設定 MAC 時主畫面也會顯示「前往設定」按鈕）。
-2. 設定欄位說明：
-   - **主機名稱**：顯示於主畫面與關機確認對話框。
-   - **MAC 位址**：Windows 實體乙太網卡 MAC（支援 `:` 或 `-`，自動補齊前導 0 並轉大寫）。
+1. 點擊主畫面右上角 **「設定」** 按鈕進入設定頁。
+2. 在 Windows 開啟 `WolAgentGui.exe`（位於 `C:\Program Files\WolAgent\WolAgentGui.exe` 或 `agent-gui\publish\WolAgentGui.exe`）。
+3. 在手機設定頁點擊 API Key 旁的 **「掃描 QR」**（首次使用請允許相機權限），對準 Windows 視窗上的 QR Code，即可自動填入 **API Key** 與 **MAC 位址**，最後按下 **「儲存」**。
+4. 其餘欄位說明：
    - **固定 IP（選填）**：若有填寫將直接連向此 IP，不做 ARP 掃描；留空則由快取 IP 與 `/proc/net/arp` 自動解析。
-   - **Agent Token**：填入 `agent/install.ps1` 安裝 Windows 服務時顯示的 Token（用於關機驗證）。
    - **廣播位址（選填）**：留空會從目前 Wi-Fi DHCP 自動推算。
    - **開機逾時（秒）**：預設 120 秒。
-3. **連線診斷資訊**：設定頁頂端即時顯示「目前解析到的 IP」與「最後一次 `/health` 結果」，方便在實機上確認 ARP 解析、防火牆與 MAC 比對狀況。
-4. 建議在 InFocus A3 同時設定：
-   - **開發人員選項 → 充電時保持螢幕開啟**：開啟
-   - **Wi-Fi 進階設定 → 休眠時保持 Wi-Fi 連線**：永遠
-   - **省電／自動啟動管理**：將「WOL 開機鍵」加入白名單
+5. 設定頁頂端即時顯示「目前解析 IP」與「最後 `/health` 結果」，方便在實機上除錯。

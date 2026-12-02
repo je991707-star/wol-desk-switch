@@ -23,8 +23,13 @@ data class Host(
     val broadcastOverride: String = "",
     val bootTimeoutSec: Int = DEFAULT_BOOT_TIMEOUT_SEC,
     val cachedIp: String? = null,
+    val apiKey: String = "",
+    // Kept only to migrate legacy stored JSON seamlessly on first read
     val token: String = "",
 ) {
+    val effectiveApiKey: String
+        get() = apiKey.ifBlank { token }
+
     companion object {
         const val DEFAULT_HOST_ID = "primary"
         const val DEFAULT_BOOT_TIMEOUT_SEC = 120
@@ -40,14 +45,7 @@ class SettingsRepository(
     }
 
     val hostsFlow: Flow<List<Host>> = dataStore.data.map { preferences ->
-        val raw = preferences[HOSTS_JSON_KEY]
-        if (raw.isNullOrBlank()) {
-            listOf(Host())
-        } else {
-            runCatching {
-                json.decodeFromString<List<Host>>(raw).ifEmpty { listOf(Host()) }
-            }.getOrElse { listOf(Host()) }
-        }
+        decodeOrDefault(preferences[HOSTS_JSON_KEY])
     }
 
     val primaryHostFlow: Flow<Host> = hostsFlow.map { hosts ->
@@ -55,12 +53,16 @@ class SettingsRepository(
     }
 
     suspend fun savePrimaryHost(updatedHost: Host) {
+        val cleaned = updatedHost.copy(
+            apiKey = updatedHost.effectiveApiKey,
+            token = "",
+        )
         dataStore.edit { preferences ->
             val current = decodeOrDefault(preferences[HOSTS_JSON_KEY]).toMutableList()
             if (current.isEmpty()) {
-                current.add(updatedHost)
+                current.add(cleaned)
             } else {
-                current[0] = updatedHost
+                current[0] = cleaned
             }
             preferences[HOSTS_JSON_KEY] = json.encodeToString(current)
         }
@@ -80,7 +82,15 @@ class SettingsRepository(
     private fun decodeOrDefault(raw: String?): List<Host> {
         if (raw.isNullOrBlank()) return listOf(Host())
         return runCatching {
-            json.decodeFromString<List<Host>>(raw).ifEmpty { listOf(Host()) }
+            json.decodeFromString<List<Host>>(raw)
+                .map { host ->
+                    if (host.apiKey.isBlank() && host.token.isNotBlank()) {
+                        host.copy(apiKey = host.token, token = "")
+                    } else {
+                        host
+                    }
+                }
+                .ifEmpty { listOf(Host()) }
         }.getOrElse { listOf(Host()) }
     }
 

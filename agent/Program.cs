@@ -29,20 +29,34 @@ logger.LogInformation("WolAgent starting on 0.0.0.0:{Port} (passive HTTP only, n
 
 bool IsAuthorized(HttpContext context)
 {
-    var expectedToken = app.Configuration["Token"]?.Trim();
-    if (string.IsNullOrEmpty(expectedToken))
+    // Prefer ApiKey; fall back to legacy Token key if an older appsettings.json has not yet migrated.
+    var expectedKey = app.Configuration["ApiKey"]?.Trim();
+    if (string.IsNullOrEmpty(expectedKey))
+    {
+        expectedKey = app.Configuration["Token"]?.Trim();
+    }
+    if (string.IsNullOrEmpty(expectedKey))
     {
         return false;
     }
 
-    if (!context.Request.Headers.TryGetValue("X-Token", out var providedValues))
+    string? providedKey = null;
+    if (context.Request.Headers.TryGetValue("X-API-Key", out var apiKeyHeader))
+    {
+        providedKey = apiKeyHeader.ToString().Trim();
+    }
+    else if (context.Request.Headers.TryGetValue("X-Token", out var legacyTokenHeader))
+    {
+        providedKey = legacyTokenHeader.ToString().Trim();
+    }
+
+    if (string.IsNullOrEmpty(providedKey))
     {
         return false;
     }
 
-    var providedToken = providedValues.ToString().Trim();
-    var expectedBytes = Encoding.UTF8.GetBytes(expectedToken);
-    var providedBytes = Encoding.UTF8.GetBytes(providedToken);
+    var expectedBytes = Encoding.UTF8.GetBytes(expectedKey);
+    var providedBytes = Encoding.UTF8.GetBytes(providedKey);
     return expectedBytes.Length == providedBytes.Length &&
            CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
 }

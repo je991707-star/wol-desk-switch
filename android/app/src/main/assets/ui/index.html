@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>WOL 開機鍵</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 主畫面 -->
+  <div id="main-view" class="view">
+    <header class="top-bar">
+      <div id="host-title" class="host-title">Windows 主機</div>
+      <button id="btn-open-settings" type="button" class="text-btn">設定</button>
+    </header>
+
+    <main class="center-stage">
+      <div class="button-wrap">
+        <svg id="progress-ring" class="ring-svg" viewBox="0 0 244 244" aria-hidden="true">
+          <circle class="ring-track" cx="122" cy="122" r="116" />
+          <circle id="ring-spin" class="ring-spin" cx="122" cy="122" r="116" />
+          <circle id="ring-hold" class="ring-hold" cx="122" cy="122" r="116" />
+        </svg>
+
+        <button id="power-btn" type="button" class="power-btn state-off">
+          <svg class="power-icon" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M32 10 L32 30" />
+            <path d="M18 19 A21 21 0 1 0 46 19" />
+          </svg>
+          <span id="power-label" class="power-label">開機</span>
+          <span id="power-sub" class="power-sub"></span>
+        </button>
+      </div>
+
+      <div id="error-banner" class="notice-box hidden"></div>
+      <div id="unconfigured-box" class="unconfigured-box hidden">
+        <div class="unconfigured-text">尚未設定主機 MAC 位址</div>
+        <button id="btn-go-settings" type="button" class="secondary-btn">前往設定</button>
+      </div>
+    </main>
+
+    <footer class="bottom-bar">
+      <span id="footer-status" class="footer-status"></span>
+    </footer>
+  </div>
+
+  <!-- 設定頁 -->
+  <div id="settings-view" class="view hidden">
+    <header class="top-bar settings-header">
+      <button id="btn-back" type="button" class="text-btn">← 返回</button>
+      <div class="settings-title">設定</div>
+      <div class="header-spacer"></div>
+    </header>
+
+    <div class="settings-scroll">
+      <section class="diag-card">
+        <div class="diag-row">
+          <span class="diag-key">目前解析 IP</span>
+          <span id="diag-ip" class="diag-val mono">尚未解析</span>
+        </div>
+        <div class="diag-row">
+          <span class="diag-key">最後 /health</span>
+          <span id="diag-health" class="diag-val mono">尚未探測</span>
+        </div>
+      </section>
+
+      <div class="field">
+        <label for="input-name">主機名稱</label>
+        <input id="input-name" type="text" placeholder="Windows 主機" autocomplete="off" />
+      </div>
+
+      <div class="field">
+        <label for="input-mac">MAC 位址</label>
+        <input id="input-mac" type="text" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" autocapitalize="characters" />
+        <div id="hint-mac" class="field-hint">支援 : 或 - 分隔，自動補齊前導 0</div>
+      </div>
+
+      <div class="field">
+        <label for="input-apikey">API Key（關機驗證）</label>
+        <div class="input-with-btn">
+          <input id="input-apikey" type="text" placeholder="掃描 Windows 畫面 QR Code 或手動輸入" autocomplete="off" />
+          <button id="btn-scan-qr" type="button" class="inline-btn">掃描 QR</button>
+        </div>
+        <div id="hint-apikey" class="field-hint">送出關機指令時帶入 X-API-Key Header</div>
+      </div>
+
+      <div class="field">
+        <label for="input-fixed-ip">固定 IP（選填）</label>
+        <input id="input-fixed-ip" type="text" placeholder="留空則自動由 ARP 解析" autocomplete="off" />
+        <div id="hint-fixed-ip" class="field-hint">填寫後直接連線此 IP，不做 ARP 掃描</div>
+      </div>
+
+      <div class="field">
+        <label for="input-broadcast">廣播位址（選填）</label>
+        <div class="input-with-btn">
+          <input id="input-broadcast" type="text" placeholder="留空自動推算" autocomplete="off" />
+          <button id="btn-refresh-broadcast" type="button" class="inline-btn">重新偵測</button>
+        </div>
+        <div id="hint-broadcast" class="field-hint">自動推算：偵測中</div>
+      </div>
+
+      <div class="field">
+        <label for="input-timeout">開機逾時（秒）</label>
+        <input id="input-timeout" type="number" inputmode="numeric" placeholder="120" />
+        <div id="hint-timeout" class="field-hint">範圍 10–600 秒，預設 120 秒</div>
+      </div>
+
+      <div class="form-actions">
+        <button id="btn-cancel" type="button" class="secondary-btn action-half">取消</button>
+        <button id="btn-save" type="button" class="primary-btn action-half">儲存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 關機確認對話框 -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-box" role="dialog" aria-modal="true">
+      <div class="modal-title">確認關機</div>
+      <div id="modal-message" class="modal-message">確定要關閉主機嗎？主機將在 10 秒後關機。</div>
+      <div class="modal-actions">
+        <button id="btn-modal-cancel" type="button" class="secondary-btn action-half">取消</button>
+        <button id="btn-modal-confirm" type="button" class="danger-btn action-half">確定</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

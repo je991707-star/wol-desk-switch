@@ -154,9 +154,9 @@ class HostStateMachineTest {
             HostMachineState(),
             HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
         )
-        state = HostStateMachine.reduce(state, HostEvent.ShutdownRequestFailed("Token 錯誤"))
+        state = HostStateMachine.reduce(state, HostEvent.ShutdownRequestFailed("API Key 錯誤"))
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals("Token 錯誤", state.errorMessage)
+        assertEquals("API Key 錯誤", state.errorMessage)
     }
 
     @Test

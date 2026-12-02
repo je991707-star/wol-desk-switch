@@ -9,10 +9,13 @@ android/.idea/
 *.aab
 *.dex
 
-# .NET Agent
+# .NET Agent & GUI
 agent/bin/
 agent/obj/
 agent/publish/
+agent-gui/bin/
+agent-gui/obj/
+agent-gui/publish/
 
 .DS_Store
 Thumbs.db

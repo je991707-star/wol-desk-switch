@@ -121,7 +121,7 @@ class HostViewModel(
         mac: String,
         fixedIp: String,
         broadcastOverride: String,
-        token: String,
+        apiKey: String,
         bootTimeoutSec: Int,
     ) {
         val currentHost = _uiState.value.host
@@ -133,7 +133,8 @@ class HostViewModel(
             mac = normalizedMac,
             fixedIp = trimmedFixedIp,
             broadcastOverride = broadcastOverride.trim(),
-            token = token.trim(),
+            apiKey = apiKey.trim(),
+            token = "",
             bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
             cachedIp = if (macChanged) null else currentHost.cachedIp,
         )
@@ -204,7 +205,7 @@ class HostViewModel(
         }
 
         viewModelScope.launch {
-            when (val result = networkClient.requestShutdown(targetIp, snapshot.host.token)) {
+            when (val result = networkClient.requestShutdown(targetIp, snapshot.host.effectiveApiKey)) {
                 ShutdownResult.Accepted -> {
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
@@ -225,7 +226,7 @@ class HostViewModel(
                         current.copy(
                             machine = HostStateMachine.reduce(
                                 current.machine,
-                                HostEvent.ShutdownRequestFailed("Token 錯誤"),
+                                HostEvent.ShutdownRequestFailed("API Key 錯誤"),
                             ),
                         )
                     }

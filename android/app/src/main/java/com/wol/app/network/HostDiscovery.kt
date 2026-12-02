@@ -28,7 +28,7 @@ interface HostNetworkClient {
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
     suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
     suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult
-    suspend fun requestShutdown(ip: String, token: String): ShutdownResult
+    suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult
 
     companion object {
         const val AGENT_PORT = 47800
@@ -152,7 +152,7 @@ class AndroidHostNetworkClient(
             }
         }
 
-    override suspend fun requestShutdown(ip: String, token: String): ShutdownResult =
+    override suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
@@ -163,7 +163,7 @@ class AndroidHostNetworkClient(
                     readTimeout = HostNetworkClient.SHUTDOWN_TIMEOUT_MS
                     doOutput = true
                     useCaches = false
-                    setRequestProperty("X-Token", token)
+                    setRequestProperty("X-API-Key", apiKey)
                     setFixedLengthStreamingMode(0)
                 }
                 connection.outputStream.use { /* empty POST body */ }
