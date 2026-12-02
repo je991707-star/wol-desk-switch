@@ -36,8 +36,19 @@ function Resolve-AgentBinary {
 
 function New-RandomToken {
     $bytes = New-Object byte[] 16
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
     return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Content)
+    $encoding = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Content, $encoding)
 }
 
 $sourceExe = Resolve-AgentBinary -ExplicitPath $BinaryPath
@@ -70,7 +81,7 @@ if (Test-Path $settingsPath) {
     } else {
         $token = New-RandomToken
         $existingConfig | Add-Member -MemberType NoteProperty -Name "Token" -Value $token -Force
-        $existingConfig | ConvertTo-Json -Depth 10 | Set-Content -Path $settingsPath -Encoding UTF8
+        Write-Utf8NoBom -Path $settingsPath -Content ($existingConfig | ConvertTo-Json -Depth 10)
         $generatedNewToken = $true
     }
 } else {
@@ -79,13 +90,13 @@ if (Test-Path $settingsPath) {
     if (Test-Path $templatePath) {
         $config = Get-Content -Path $templatePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $config | Add-Member -MemberType NoteProperty -Name "Token" -Value $token -Force
-        $config | ConvertTo-Json -Depth 10 | Set-Content -Path $settingsPath -Encoding UTF8
+        Write-Utf8NoBom -Path $settingsPath -Content ($config | ConvertTo-Json -Depth 10)
     } else {
-        @{
+        Write-Utf8NoBom -Path $settingsPath -Content (@{
             Port  = $Port
             Token = $token
             Mac   = ""
-        } | ConvertTo-Json -Depth 5 | Set-Content -Path $settingsPath -Encoding UTF8
+        } | ConvertTo-Json -Depth 5)
     }
     $generatedNewToken = $true
 }
