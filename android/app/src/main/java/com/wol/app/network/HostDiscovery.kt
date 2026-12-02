@@ -2,22 +2,20 @@ package com.wol.app.network
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import com.wol.app.wol.MacAddress
 import com.wol.app.wol.MagicPacket
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
+import java.net.URL
 
 data class WifiSubnetInfo(
     val deviceIp: String,
@@ -28,11 +26,15 @@ data class WifiSubnetInfo(
 interface HostNetworkClient {
     fun detectWifiSubnet(): WifiSubnetInfo?
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
-    suspend fun probeTcpAny(ip: String, ports: List<Int>, timeoutMs: Int = DEFAULT_TCP_TIMEOUT_MS): Boolean
-    suspend fun resolveIpByMac(mac: String): String?
+    suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
+    suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult
+    suspend fun requestShutdown(ip: String, token: String): ShutdownResult
 
     companion object {
-        const val DEFAULT_TCP_TIMEOUT_MS = 1_000
+        const val AGENT_PORT = 47800
+        const val HEALTH_TIMEOUT_MS = 2_000
+        const val SHUTDOWN_TIMEOUT_MS = 3_000
+        const val SUBNET_SCAN_MIN_INTERVAL_MS = 60_000L
     }
 }
 
@@ -42,6 +44,13 @@ class AndroidHostNetworkClient(
     private val appContext = context.applicationContext
     private val wifiManager: WifiManager? =
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+    }
+
+    @Volatile
+    private var lastSubnetScanAtMs: Long = 0L
 
     @Suppress("DEPRECATION")
     override fun detectWifiSubnet(): WifiSubnetInfo? {
@@ -77,50 +86,103 @@ class AndroidHostNetworkClient(
         )
     }
 
-    override suspend fun probeTcpAny(
-        ip: String,
-        ports: List<Int>,
-        timeoutMs: Int,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val validPorts = ports.filter { it in 1..65535 }.distinct()
-        if (validPorts.isEmpty()) return@withContext false
+    /**
+     * Resolves host IP from `/proc/net/arp`:
+     * 1. Reads `/proc/net/arp` directly first; returns immediately if found (no scan).
+     * 2. Only triggers a subnet UDP scan if not found AND at least 60s elapsed since last scan.
+     * 3. Reads `/proc/net/arp` again after the scan settles.
+     */
+    override suspend fun resolveIpByMac(mac: String, nowMs: Long): String? = withContext(Dispatchers.IO) {
+        readArpTableAndFind(mac)?.let { return@withContext it }
 
-        if (validPorts.size == 1) {
-            return@withContext probeSinglePort(ip, validPorts.first(), timeoutMs)
+        val elapsedSinceLastScan = nowMs - lastSubnetScanAtMs
+        if (lastSubnetScanAtMs > 0L && elapsedSinceLastScan < HostNetworkClient.SUBNET_SCAN_MIN_INTERVAL_MS) {
+            return@withContext null
         }
 
-        coroutineScope {
-            val jobs = validPorts.map { port ->
-                async(Dispatchers.IO) {
-                    probeSinglePort(ip, port, timeoutMs)
-                }
-            }
-            var remaining = jobs.toMutableList()
-            while (remaining.isNotEmpty()) {
-                val (winner, succeeded) = select {
-                    for (job in remaining) {
-                        job.onAwait { result -> job to result }
-                    }
-                }
-                if (succeeded) {
-                    coroutineContext.cancelChildren()
-                    return@coroutineScope true
-                }
-                remaining.remove(winner)
-            }
-            false
-        }
+        val subnet = detectWifiSubnet() ?: return@withContext null
+        lastSubnetScanAtMs = nowMs
+        val targets = NetworkMath.subnetScanTargets(subnet.deviceIp, subnet.prefixLength)
+        scanSubnetWithUdp(targets)
+        delay(ARP_SETTLE_DELAY_MS)
+        readArpTableAndFind(mac)
     }
 
-    override suspend fun resolveIpByMac(mac: String): String? = withContext(Dispatchers.IO) {
-        val subnet = detectWifiSubnet()
-        if (subnet != null) {
-            val targets = NetworkMath.subnetScanTargets(subnet.deviceIp, subnet.prefixLength)
-            scanSubnetWithUdp(targets)
-            delay(ARP_SETTLE_DELAY_MS)
+    override suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult =
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/health")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = HostNetworkClient.HEALTH_TIMEOUT_MS
+                    readTimeout = HostNetworkClient.HEALTH_TIMEOUT_MS
+                    useCaches = false
+                }
+                val code = connection.responseCode
+                if (code != HttpURLConnection.HTTP_OK) {
+                    return@withContext HealthCheckResult.Failure(ip = ip, reason = "HTTP $code")
+                }
+
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val payload = json.decodeFromString<AgentHealthPayload>(body)
+                val normalizedExpected = MacAddress.normalizeOrNull(expectedMac)
+                val normalizedActual = MacAddress.normalizeOrNull(payload.mac)
+
+                if (normalizedExpected != null && normalizedActual == normalizedExpected) {
+                    HealthCheckResult.Online(
+                        ip = ip,
+                        hostname = payload.hostname,
+                        mac = normalizedActual,
+                        uptimeSec = payload.uptimeSec,
+                    )
+                } else {
+                    HealthCheckResult.MacMismatch(
+                        ip = ip,
+                        reportedMac = normalizedActual ?: payload.mac.ifBlank { "(空白)" },
+                    )
+                }
+            } catch (e: Exception) {
+                HealthCheckResult.Failure(
+                    ip = ip,
+                    reason = e.message?.take(80) ?: e::class.java.simpleName,
+                )
+            } finally {
+                connection?.disconnect()
+            }
         }
-        val arpContent = runCatching { File(ARP_TABLE_PATH).readText() }.getOrNull() ?: return@withContext null
-        ArpParser.findIpForMac(arpContent, mac)
+
+    override suspend fun requestShutdown(ip: String, token: String): ShutdownResult =
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/power/shutdown")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = HostNetworkClient.SHUTDOWN_TIMEOUT_MS
+                    readTimeout = HostNetworkClient.SHUTDOWN_TIMEOUT_MS
+                    doOutput = true
+                    useCaches = false
+                    setRequestProperty("X-Token", token)
+                    setFixedLengthStreamingMode(0)
+                }
+                connection.outputStream.use { /* empty POST body */ }
+
+                when (val code = connection.responseCode) {
+                    in 200..299 -> ShutdownResult.Accepted
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> ShutdownResult.Unauthorized
+                    else -> ShutdownResult.Failure("HTTP $code")
+                }
+            } catch (e: Exception) {
+                ShutdownResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+    private fun readArpTableAndFind(mac: String): String? {
+        val arpContent = runCatching { File(ARP_TABLE_PATH).readText() }.getOrNull() ?: return null
+        return ArpParser.findIpForMac(arpContent, mac)
     }
 
     private fun scanSubnetWithUdp(targets: List<String>) {
@@ -136,17 +198,6 @@ class AndroidHostNetworkClient(
                     }
                 }
             }
-        }
-    }
-
-    private fun probeSinglePort(ip: String, port: Int, timeoutMs: Int): Boolean {
-        return try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(ip, port), timeoutMs)
-                true
-            }
-        } catch (_: Exception) {
-            false
         }
     }
 

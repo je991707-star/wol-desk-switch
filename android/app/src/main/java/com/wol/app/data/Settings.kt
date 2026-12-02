@@ -19,15 +19,14 @@ data class Host(
     val id: String = DEFAULT_HOST_ID,
     val name: String = "Windows 主機",
     val mac: String = "",
+    val fixedIp: String = "",
     val broadcastOverride: String = "",
-    val probePorts: List<Int> = DEFAULT_PROBE_PORTS,
     val bootTimeoutSec: Int = DEFAULT_BOOT_TIMEOUT_SEC,
     val cachedIp: String? = null,
     val token: String = "",
 ) {
     companion object {
         const val DEFAULT_HOST_ID = "primary"
-        val DEFAULT_PROBE_PORTS = listOf(3389, 445)
         const val DEFAULT_BOOT_TIMEOUT_SEC = 120
     }
 }

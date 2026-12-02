@@ -30,6 +30,17 @@ class MacAddressTest {
     }
 
     @Test
+    fun zeroPadsSingleDigitOctetsDuringNormalization() {
+        assertTrue(MacAddress.isValid("a:b:c:1:2:3"))
+        assertEquals("0A:0B:0C:01:02:03", MacAddress.normalize("a:b:c:1:2:3"))
+        assertEquals("00:0A:2B:03:0D:0E", MacAddress.normalize("0-a-2b-3-d-e"))
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0x0B, 0x0C, 0x01, 0x02, 0x03),
+            MacAddress.parseBytes("a:b:c:1:2:3"),
+        )
+    }
+
+    @Test
     fun rejectsMalformedMacAddresses() {
         val invalidInputs = listOf(
             "",
@@ -37,7 +48,7 @@ class MacAddressTest {
             "AA:BB:CC:DD:EE:FF:00",
             "AA:BB-CC:DD:EE:FF",
             "GG:BB:CC:DD:EE:FF",
-            "A:BB:CC:DD:EE:FF",
+            ":BB:CC:DD:EE:FF",
             "AABBCCDDEEFF",
             "AA:BB:CC:DD:EE:FFF",
         )

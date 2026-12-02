@@ -1,6 +1,7 @@
 package com.wol.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,11 +12,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -33,7 +37,9 @@ import com.wol.app.data.Host
 import com.wol.app.network.NetworkMath
 import com.wol.app.ui.theme.AccentCyan
 import com.wol.app.ui.theme.BgDark
+import com.wol.app.ui.theme.BorderSubtle
 import com.wol.app.ui.theme.ErrorRed
+import com.wol.app.ui.theme.SurfaceDark
 import com.wol.app.ui.theme.TextPrimary
 import com.wol.app.ui.theme.TextSecondary
 import com.wol.app.wol.MacAddress
@@ -42,12 +48,15 @@ import com.wol.app.wol.MacAddress
 fun SettingsScreen(
     host: Host,
     detectedBroadcast: String,
+    resolvedIpDisplay: String,
+    lastHealthResultText: String,
     onRefreshBroadcast: () -> Unit,
     onSave: (
         name: String,
         mac: String,
+        fixedIp: String,
         broadcastOverride: String,
-        probePorts: List<Int>,
+        token: String,
         bootTimeoutSec: Int,
     ) -> Unit,
     onCancel: () -> Unit,
@@ -55,12 +64,11 @@ fun SettingsScreen(
 ) {
     var name by remember(host.id, host.name) { mutableStateOf(host.name) }
     var mac by remember(host.id, host.mac) { mutableStateOf(host.mac) }
+    var fixedIp by remember(host.id, host.fixedIp) { mutableStateOf(host.fixedIp) }
     var broadcastOverride by remember(host.id, host.broadcastOverride) {
         mutableStateOf(host.broadcastOverride)
     }
-    var portsText by remember(host.id, host.probePorts) {
-        mutableStateOf(host.probePorts.joinToString(", "))
-    }
+    var token by remember(host.id, host.token) { mutableStateOf(host.token) }
     var timeoutText by remember(host.id, host.bootTimeoutSec) {
         mutableStateOf(host.bootTimeoutSec.toString())
     }
@@ -72,17 +80,18 @@ fun SettingsScreen(
         else -> null
     }
 
+    val trimmedFixedIp = fixedIp.trim()
+    val isFixedIpValid = trimmedFixedIp.isEmpty() || NetworkMath.isValidIpv4(trimmedFixedIp)
+    val fixedIpError = if (!isFixedIpValid) "請輸入有效的 IPv4 位址，或留空改由 ARP 自動解析" else null
+
     val trimmedBroadcast = broadcastOverride.trim()
     val isBroadcastValid = trimmedBroadcast.isEmpty() || NetworkMath.isValidIpv4(trimmedBroadcast)
     val broadcastError = if (!isBroadcastValid) "請輸入有效的 IPv4 廣播位址，或留空使用自動推算" else null
 
-    val parsedPorts = parsePorts(portsText)
-    val portsError = if (parsedPorts == null) "請輸入有效 port（1–65535），多組請以逗號分隔" else null
-
     val parsedTimeout = timeoutText.trim().toIntOrNull()?.takeIf { it in 10..600 }
     val timeoutError = if (parsedTimeout == null) "請輸入 10 到 600 之間的秒數" else null
 
-    val canSave = isMacValid && isBroadcastValid && parsedPorts != null && parsedTimeout != null
+    val canSave = isMacValid && isFixedIpValid && isBroadcastValid && parsedTimeout != null
 
     Column(
         modifier = modifier
@@ -99,6 +108,39 @@ fun SettingsScreen(
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
         )
+
+        // Diagnostics card for on-device debugging
+        Surface(
+            color = SurfaceDark,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp)),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "連線診斷資訊",
+                    color = AccentCyan,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "目前解析到的 IP：$resolvedIpDisplay",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = "最後一次 /health 結果：$lastHealthResultText",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
 
         OutlinedTextField(
             value = name,
@@ -123,6 +165,35 @@ fun SettingsScreen(
                 } else {
                     Text("正規化結果：${MacAddress.normalize(mac)}", color = AccentCyan)
                 }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = fixedIp,
+            onValueChange = { fixedIp = it },
+            label = { Text("固定 IP（選填）") },
+            placeholder = { Text("例如 192.168.1.109，留空則自動查 ARP") },
+            isError = fixedIpError != null,
+            supportingText = {
+                if (fixedIpError != null) {
+                    Text(fixedIpError, color = ErrorRed)
+                } else {
+                    Text("填寫後將直接連向此 IP，不做 ARP 掃描", color = TextSecondary)
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text("Agent Token（關機驗證用）") },
+            placeholder = { Text("貼上 install.ps1 產生的 Token") },
+            supportingText = {
+                Text("送出關機指令時以 X-Token Header 傳送給 Windows Agent", color = TextSecondary)
             },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -171,23 +242,6 @@ fun SettingsScreen(
         }
 
         OutlinedTextField(
-            value = portsText,
-            onValueChange = { portsText = it },
-            label = { Text("TCP 探測 Port") },
-            placeholder = { Text("3389, 445") },
-            isError = portsError != null,
-            supportingText = {
-                if (portsError != null) {
-                    Text(portsError, color = ErrorRed)
-                } else {
-                    Text("預設 3389（RDP）、445（SMB），任一連線成功即判定為已開機", color = TextSecondary)
-                }
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
             value = timeoutText,
             onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } },
             label = { Text("開機逾時（秒）") },
@@ -198,20 +252,12 @@ fun SettingsScreen(
                 if (timeoutError != null) {
                     Text(timeoutError, color = ErrorRed)
                 } else {
-                    Text("預設 120 秒，逾時未回應會回到開機鍵並提示失敗", color = TextSecondary)
+                    Text("預設 120 秒，逾時未偵測到 /health 回應會回到開機鍵並提示失敗", color = TextSecondary)
                 }
             },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-
-        if (!host.cachedIp.isNullOrBlank()) {
-            Text(
-                text = "目前快取 IP：${host.cachedIp}",
-                color = TextSecondary,
-                fontSize = 13.sp,
-            )
-        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -231,8 +277,9 @@ fun SettingsScreen(
                         onSave(
                             name,
                             mac,
+                            trimmedFixedIp,
                             trimmedBroadcast,
-                            parsedPorts,
+                            token,
                             parsedTimeout,
                         )
                     }
@@ -244,16 +291,4 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-private fun parsePorts(input: String): List<Int>? {
-    val tokens = input.split(',', ' ', '，').map { it.trim() }.filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return null
-    val ports = mutableListOf<Int>()
-    for (token in tokens) {
-        val port = token.toIntOrNull() ?: return null
-        if (port !in 1..65535) return null
-        ports.add(port)
-    }
-    return ports.distinct()
 }

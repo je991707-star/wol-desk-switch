@@ -6,39 +6,31 @@ import org.junit.Test
 
 class HostStateMachineTest {
     @Test
-    fun pollIntervalsMatchPhase1Spec() {
-        assertEquals(5_000L, HostStateMachine.pollIntervalMs(HostStatus.OFF))
-        assertEquals(2_000L, HostStateMachine.pollIntervalMs(HostStatus.BOOTING))
-        assertEquals(5_000L, HostStateMachine.pollIntervalMs(HostStatus.ONLINE))
-    }
-
-    @Test
     fun offToBootingToOnlineHappyPath() {
         var state = HostMachineState()
         assertEquals(HostStatus.OFF, state.status)
 
         state = HostStateMachine.reduce(state, HostEvent.PowerButtonPressed(nowMs = 1_000L))
         assertEquals(HostStatus.BOOTING, state.status)
-        assertEquals(1_000L, state.bootingStartedAtMs)
+        assertEquals(1_000L, state.transitionStartedAtMs)
         assertNull(state.errorMessage)
 
-        // Probe fails before timeout -> remains BOOTING
+        // Health fails before timeout -> remains BOOTING
         state = HostStateMachine.reduce(
             state,
-            HostEvent.ProbeFailed(nowMs = 15_000L, bootTimeoutSec = 120),
+            HostEvent.HealthFailed(nowMs = 15_000L, bootTimeoutSec = 120),
         )
         assertEquals(HostStatus.BOOTING, state.status)
 
-        // Probe succeeds -> transitions to ONLINE
+        // Health succeeds -> ONLINE
         state = HostStateMachine.reduce(
             state,
-            HostEvent.ProbeSucceeded(ip = "192.168.1.42", nowMs = 20_000L),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 20_000L, shutdownTimeoutSec = 120),
         )
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals("192.168.1.42", state.resolvedIp)
-        assertEquals(20_000L, state.onlineSinceMs)
-        assertNull(state.bootingStartedAtMs)
-        assertEquals(0, state.consecutiveOnlineFailures)
+        assertEquals("192.168.1.109", state.resolvedIp)
+        assertNull(state.transitionStartedAtMs)
+        assertEquals(0, state.consecutiveFailures)
     }
 
     @Test
@@ -48,21 +40,19 @@ class HostStateMachineTest {
             HostEvent.PowerButtonPressed(nowMs = 10_000L),
         )
 
-        // Just before 120s timeout
         state = HostStateMachine.reduce(
             state,
-            HostEvent.BootTimeoutTick(nowMs = 129_999L, bootTimeoutSec = 120),
+            HostEvent.TimeoutTick(nowMs = 129_999L, bootTimeoutSec = 120, shutdownTimeoutSec = 120),
         )
         assertEquals(HostStatus.BOOTING, state.status)
 
-        // At 120s timeout
         state = HostStateMachine.reduce(
             state,
-            HostEvent.ProbeFailed(nowMs = 130_000L, bootTimeoutSec = 120),
+            HostEvent.HealthFailed(nowMs = 130_000L, bootTimeoutSec = 120),
         )
         assertEquals(HostStatus.OFF, state.status)
-        assertEquals(HostStateMachine.BOOT_TIMEOUT_ERROR_MESSAGE, state.errorMessage)
-        assertNull(state.bootingStartedAtMs)
+        assertEquals(HostStateMachine.BOOT_FAILED_MESSAGE, state.errorMessage)
+        assertNull(state.transitionStartedAtMs)
 
         // Pressing power again clears error and re-enters BOOTING
         state = HostStateMachine.reduce(state, HostEvent.PowerButtonPressed(nowMs = 140_000L))
@@ -71,14 +61,13 @@ class HostStateMachineTest {
     }
 
     @Test
-    fun offDetectsManualBootWhenProbeSucceeds() {
+    fun offDetectsManualBootWhenHealthSucceeds() {
         val state = HostStateMachine.reduce(
-            HostMachineState(errorMessage = HostStateMachine.BOOT_TIMEOUT_ERROR_MESSAGE),
-            HostEvent.ProbeSucceeded(ip = "192.168.1.77", nowMs = 50_000L),
+            HostMachineState(errorMessage = HostStateMachine.BOOT_FAILED_MESSAGE),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 50_000L, shutdownTimeoutSec = 120),
         )
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals("192.168.1.77", state.resolvedIp)
-        assertEquals(50_000L, state.onlineSinceMs)
+        assertEquals("192.168.1.109", state.resolvedIp)
         assertNull(state.errorMessage)
     }
 
@@ -86,41 +75,95 @@ class HostStateMachineTest {
     fun onlineReturnsToOffAfterThreeConsecutiveFailuresAndResetsOnSuccess() {
         var state = HostStateMachine.reduce(
             HostMachineState(),
-            HostEvent.ProbeSucceeded(ip = "192.168.1.42", nowMs = 1_000L),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
         )
 
-        // Two transient failures stay ONLINE
-        state = HostStateMachine.reduce(state, HostEvent.ProbeFailed(nowMs = 6_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 6_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 11_000L, bootTimeoutSec = 120))
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals(1, state.consecutiveOnlineFailures)
+        assertEquals(2, state.consecutiveFailures)
 
-        state = HostStateMachine.reduce(state, HostEvent.ProbeFailed(nowMs = 11_000L, bootTimeoutSec = 120))
+        // Single success resets failure count
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.HealthSucceeded(ip = "192.168.1.110", nowMs = 16_000L, shutdownTimeoutSec = 120),
+        )
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals(2, state.consecutiveOnlineFailures)
+        assertEquals(0, state.consecutiveFailures)
+        assertEquals("192.168.1.110", state.resolvedIp)
 
-        // Success resets failure counter and keeps original onlineSinceMs
-        state = HostStateMachine.reduce(state, HostEvent.ProbeSucceeded(ip = "192.168.1.43", nowMs = 16_000L))
+        // Three consecutive failures -> OFF
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 21_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 26_000L, bootTimeoutSec = 120))
         assertEquals(HostStatus.ONLINE, state.status)
-        assertEquals(0, state.consecutiveOnlineFailures)
-        assertEquals(1_000L, state.onlineSinceMs)
-        assertEquals("192.168.1.43", state.resolvedIp)
-
-        // Three consecutive failures transition back to OFF
-        state = HostStateMachine.reduce(state, HostEvent.ProbeFailed(nowMs = 21_000L, bootTimeoutSec = 120))
-        state = HostStateMachine.reduce(state, HostEvent.ProbeFailed(nowMs = 26_000L, bootTimeoutSec = 120))
-        assertEquals(HostStatus.ONLINE, state.status)
-        state = HostStateMachine.reduce(state, HostEvent.ProbeFailed(nowMs = 31_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 31_000L, bootTimeoutSec = 120))
         assertEquals(HostStatus.OFF, state.status)
-        assertNull(state.onlineSinceMs)
-        assertEquals(0, state.consecutiveOnlineFailures)
+        assertEquals(0, state.consecutiveFailures)
         assertNull(state.errorMessage)
+    }
+
+    @Test
+    fun shutdownHappyPathTransitionsToOffAfterThreeFailures() {
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+
+        state = HostStateMachine.reduce(state, HostEvent.ShutdownRequested(nowMs = 10_000L))
+        assertEquals(HostStatus.SHUTTING_DOWN, state.status)
+        assertEquals(10_000L, state.transitionStartedAtMs)
+
+        // Host still responds during 10s shutdown countdown -> stays SHUTTING_DOWN
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 15_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.SHUTTING_DOWN, state.status)
+
+        // 3 consecutive health failures -> OFF
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 25_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 30_000L, bootTimeoutSec = 120))
+        assertEquals(HostStatus.SHUTTING_DOWN, state.status)
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 35_000L, bootTimeoutSec = 120))
+        assertEquals(HostStatus.OFF, state.status)
+        assertNull(state.transitionStartedAtMs)
+        assertNull(state.errorMessage)
+    }
+
+    @Test
+    fun shutdownTimesOutBackToOnlineWithErrorWhenHostStillResponds() {
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+        state = HostStateMachine.reduce(state, HostEvent.ShutdownRequested(nowMs = 10_000L))
+
+        // Still healthy after 120s -> returns to ONLINE with "關機失敗"
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 130_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertEquals(HostStateMachine.SHUTDOWN_FAILED_MESSAGE, state.errorMessage)
+        assertNull(state.transitionStartedAtMs)
+    }
+
+    @Test
+    fun shutdownRequestErrorKeepsOnlineAndDisplaysMessage() {
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+        state = HostStateMachine.reduce(state, HostEvent.ShutdownRequestFailed("Token 錯誤"))
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertEquals("Token 錯誤", state.errorMessage)
     }
 
     @Test
     fun hostConfigChangedResetsState() {
         val online = HostStateMachine.reduce(
             HostMachineState(),
-            HostEvent.ProbeSucceeded(ip = "192.168.1.42", nowMs = 1_000L),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 1_000L, shutdownTimeoutSec = 120),
         )
         val reset = HostStateMachine.reduce(online, HostEvent.HostConfigChanged)
         assertEquals(HostMachineState(), reset)

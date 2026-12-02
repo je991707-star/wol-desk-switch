@@ -8,5 +8,11 @@ android/.idea/
 *.apk
 *.aab
 *.dex
+
+# .NET Agent
+agent/bin/
+agent/obj/
+agent/publish/
+
 .DS_Store
 Thumbs.db

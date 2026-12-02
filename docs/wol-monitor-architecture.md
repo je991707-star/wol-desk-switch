@@ -1,39 +1,41 @@
-# 桌面開機鍵 + 資源監控 App：架構規劃
+# 桌面開機鍵 + 遠端關機 App：架構規劃
 
-> 用途：把一台閒置 Android 手機（Android 7.1）放在桌上，**當作主機的開機鍵**（WOL）。主機開著時，手機畫面順便顯示資源監控。
-> 範圍：先支援主力 Windows 主機，之後再加入多台機器。只在家用區網內使用。
+> 用途：把一台閒置 Android 手機（Android 7.0 / 7.1）放在桌上，**當作主機的開關機按鈕**（WOL 開機 + Agent HTTP 關機）。
+> 範圍：先支援主力 Windows 主機，之後再擴充多台機器。只在家用區網內使用。
 
 ---
 
 ## 1. 運作方式
 
 ```
-┌──────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet     ┌────────────────────┐
-│ 閒置手機（桌上）      │ ─────────────────────────────────────────────▶ │ Windows 主機        │
-│ Android 7.1          │                                                │                    │
-│                      │   主機開機後：每 1–2 秒 HTTP 輪詢               │ 監控小程式 (Agent)  │
-│ [關機中] 大開機鍵     │ ◀──────────────────────────────────────────▶ │ /metrics /power    │
-│ [開機中] 等待動畫     │                                                └────────────────────┘
-│ [已開機] 監控儀表板   │
-└──────────────────────┘
+┌──────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet         ┌────────────────────┐
+│ 閒置手機（桌上）      │ ─────────────────────────────────────────────────▶ │ Windows 主機        │
+│ Android 7.0 / 7.1    │                                                    │                    │
+│                      │   手機主動輪詢：每 5 秒 GET /health (TCP 47800)      │ 輕量 Agent 服務     │
+│ [關機] 開機          │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP)      │
+│ [開機中] 開機中…      │   長按 2 秒確認：POST /power/shutdown (X-Token)    │ /health            │
+│ [已開機] 長按關機     │                                                    │ /power/shutdown    │
+│ [關機中] 關機中…      │                                                    │ /power/cancel      │
+└──────────────────────┘                                                    └────────────────────┘
 ```
 
 只有兩個元件：
 
-1. **手機 App**：開機鍵 + 監控畫面。手機只是 Client，不跑任何伺服器。
-2. **主機 Agent**：一支小程式，提供監控數據與關機指令。**開機功能完全不需要它**，所以 Phase 1 可以先不做。
+1. **手機 App**：全螢幕常亮的單一大按鈕開關機介面。手機只是 Client，主動輪詢主機狀態。
+2. **主機 Agent**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health` 與電源控制請求。
 
 ---
 
-## 2. 手機畫面（三種狀態自動切換）
+## 2. 手機畫面（單一大按鈕，四種狀態自動切換）
 
-| 主機狀態 | 判斷方式 | 畫面 |
+畫面上只保留一顆中央大按鈕，依狀態切換顯示文字與行為：
+
+| 主機狀態 | 判斷方式 | 按鈕文字與行為 |
 |---|---|---|
-| **關機** | Agent 與主機都連不到 | 一顆大開機鍵，螢幕調到最低亮度 |
-| **開機中** | 按下開機後 120 秒內，Agent 還沒回應 | 等待動畫 + 經過秒數；逾時顯示「開機失敗，再按一次」 |
-| **已開機** | Agent 有回應 | 監控儀表板：CPU、RAM、GPU、溫度、網路、運作時間；角落有小小的關機／重啟按鈕（**長按 2 秒**才觸發，避免誤觸） |
-
-Agent 還沒做之前（Phase 1），用 TCP 連 Windows 的 3389 或 445 port 判斷有沒有開機。
+| **關機（OFF）** | 連續 3 次 `GET /health` 失敗（或初始尚未連線） | **「開機」**；單擊震動並送出 WOL Magic Packet |
+| **開機中（BOOTING）** | 按下開機後 120 秒內，`/health` 尚未回應 200 且 MAC 相符 | **「開機中…」** + 經過秒數；超過 120 秒回到 OFF 並顯示「開機失敗」 |
+| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **「已開機（長按關機）」**；長按 2 秒並於確認對話框按「確定」才送出關機指令 |
+| **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | **「關機中…」** + 經過秒數；連續 3 次 `/health` 失敗回到 OFF；超過 120 秒仍成功回到 ONLINE 並顯示「關機失敗」 |
 
 ---
 
@@ -55,7 +57,7 @@ Agent 還沒做之前（Phase 1），用 TCP 連 Windows 的 3389 或 445 port �
 - Windows 大更新後可能會重灌網卡驅動、重設上述選項，WOL 突然失效時先回來檢查這裡。
 
 ### 3.3 路由器
-- 記下主機 MAC（`ipconfig /all` 的「實體位址」）。**不需要設定固定 IP**，App 會用 MAC 自動找出主機目前的 IP（見 §4.4）。
+- 記下主機 MAC（`ipconfig /all` 的「實體位址」）。**可選擇設定固定 IP，或留空讓 App 用 MAC 查 ARP 自動找出主機 IP**（見 §4.4）。
 - InFocus A3 **只支援 2.4GHz Wi-Fi**，確認 2.4GHz 有開。
 - 手機不要連訪客網路，並關閉「AP 隔離／無線用戶端隔離」，否則 Wi-Fi 上的廣播送不到有線的主機。
 
@@ -63,17 +65,17 @@ Agent 還沒做之前（Phase 1），用 TCP 連 Windows 的 3389 或 445 port �
 - **先檢查電池有沒有膨脹**：手機是 2017 年的機種，電池不可拆。看背蓋是否鼓起、螢幕邊緣是否翹起。有膨脹就不要拿來長期插電使用。
 - 到「設定 → 關於手機」確認實際的 Android 版本（出廠是 7.0，之後有更新到 7.1 的版本）。
 - 恢復原廠設定，停用或移除用不到的 App，關閉系統自動更新。
-- 開啟開發者選項：「USB 偵錯」（用 Android Studio 安裝 App）、「充電時保持螢幕開啟」。
+- 開啟開發者選項：「USB 偵錯」（用 adb 安裝 App）、「充電時保持螢幕開啟」。
 - Wi-Fi 進階設定：「休眠時保持 Wi-Fi 連線」設為「永遠」；關閉自動切換到行動網路的功能。
 - 系統的省電／自動啟動管理（InLife UI）中，把自己的 App 加入白名單（若有此選項）。
 - 準備 micro-USB 充電器與手機支架。
 
 ### 3.5 驗收：用 A3 實測
-在 A3 上安裝現成的 WOL App，輸入主機 MAC，實際測試：
+在 A3 上安裝 App，輸入主機 MAC，實際測試：
 1. 主機從 Windows 正常關機。
 2. 用 A3 送出 WOL → 主機開機。
 
-這一步同時驗證了主機設定和「Wi-Fi → 有線」的廣播路徑。通過之後再開始寫程式。
+這一步同時驗證了主機設定和「Wi-Fi → 有線」的廣播路徑。
 
 ---
 
@@ -84,162 +86,122 @@ Agent 還沒做之前（Phase 1），用 TCP 連 Windows 的 3389 或 445 port �
 | 項目 | 選擇 |
 |---|---|
 | 語言／UI | Kotlin + Jetpack Compose |
-| 網路 | OkHttp（或 Ktor Client） |
+| 網路 | 標準函式庫 `DatagramSocket`（WOL／ARP 掃描）與 `HttpURLConnection`（`/health`、`/power/shutdown`） |
 | JSON | kotlinx.serialization |
-| 設定儲存 | DataStore（主機名稱、MAC、Token；IP 只當快取，自動更新） |
-| 架構 | 一個 ViewModel + StateFlow 就夠，不需要 Room、Hilt |
+| 設定儲存 | DataStore（`List<Host>`：主機名稱、MAC、固定 IP、廣播覆寫、Token、開機逾時、快取 IP） |
+| 架構 | 單一 ViewModel + StateFlow + Pure Kotlin 狀態機 reducer，不使用 Room、Hilt、Retrofit |
 
 ### 4.2 檔案結構
 
 ```
-app/
-├── MainActivity.kt          # 全螢幕、保持螢幕常亮
-├── HostViewModel.kt         # 狀態機：OFF / BOOTING / ONLINE
-├── wol/MagicPacket.kt       # 送 WOL
-├── agent/AgentClient.kt     # 呼叫 /metrics、/power
+android/app/src/main/java/com/wol/app/
+├── MainActivity.kt              # 全螢幕沉浸模式、FLAG_KEEP_SCREEN_ON、右上角長按 2 秒進設定
+├── HostViewModel.kt             # 輪詢協調、IP 解析、WOL 與關機呼叫
+├── state/HostStateMachine.kt    # Pure Kotlin 四狀態機 reducer
+├── wol/
+│   ├── MacAddress.kt            # MAC 格式驗證與正規化（大寫、: 分隔、補齊前導 0）
+│   └── MagicPacket.kt           # 送 WOL（UDP 9 / 7 + MulticastLock）
+├── network/
+│   ├── AgentModels.kt           # /health 與關機結果資料模型
+│   ├── NetworkMath.kt           # DHCP little-endian 與廣播位址／子網計算
+│   ├── ArpParser.kt             # /proc/net/arp 解析
+│   └── HostDiscovery.kt         # ARP 解析（60 秒掃描節流）、GET /health、POST /power/shutdown
 ├── ui/
-│   ├── PowerButtonScreen.kt
-│   ├── BootingScreen.kt
-│   ├── DashboardScreen.kt
-│   └── SettingsScreen.kt    # 長按角落進入，避免誤觸
-└── data/Settings.kt         # DataStore
+│   ├── PowerButtonScreen.kt     # 單一大按鈕（四種狀態 + 長按 2 秒關機確認對話框）
+│   ├── SettingsScreen.kt        # 設定頁 + 目前解析 IP 與最後一次 /health 除錯顯示
+│   └── theme/Theme.kt
+└── data/Settings.kt             # DataStore（List<Host>）
 ```
 
 ### 4.3 送出 WOL
 
-Magic Packet = `6 bytes 0xFF` + `MAC 重複 16 次`，以 UDP 廣播送出。
+Magic Packet = `6 bytes 0xFF` + `MAC 重複 16 次`，以 UDP 廣播送出至 port 9 與 port 7，各送 3 次、間隔 100ms，送出期間取得 `WifiManager.MulticastLock` 並於結束後釋放。
 
-```kotlin
-suspend fun sendMagicPacket(mac: String, broadcast: String = "192.168.1.255") =
-    withContext(Dispatchers.IO) {
-        val macBytes = mac.split(":", "-").map { it.toInt(16).toByte() }.toByteArray()
-        val payload = ByteArray(6) { 0xFF.toByte() } + ByteArray(96) { macBytes[it % 6] }
-        DatagramSocket().use { s ->
-            s.broadcast = true
-            for (port in listOf(9, 7)) {
-                val p = DatagramPacket(payload, payload.size, InetAddress.getByName(broadcast), port)
-                repeat(3) { s.send(p); delay(100) }
-            }
-        }
-    }
-```
-
-### 4.4 用 MAC 找出主機 IP（不需要固定 IP）
+### 4.4 找出主機 IP（固定 IP 或 MAC 查 ARP）
 
 - **開機（WOL）本來就只用 MAC**，是廣播封包，完全不需要 IP。
-- **監控和判斷是否開機才需要 IP**，App 用以下方式由 MAC 自動找出：
+- **詢問 `/health` 與送出關機指令才需要 IP**，解析優先序如下：
+  1. **固定 IP（選填）**：若設定頁有填寫固定 IP，直接使用該 IP，**完全不做 ARP 掃描**。
+  2. **快取 IP**：未填固定 IP 時，優先使用 DataStore 中的 `cachedIp`。
+  3. **重新解析 ARP**：僅在快取 IP 連不上，或 `/health` 回傳的 `mac` 與設定不符（清除快取）時觸發：
+     - 先直接讀 `/proc/net/arp`，有找到就不做子網掃描；
+     - 找不到時才對子網送出小 UDP 封包再讀一次 `/proc/net/arp`；
+     - 子網掃描最多 **每 60 秒執行一次**。
+- 注意：**ARP 表只用來找 IP，不用來判斷主機是否開機**。是否開機一律以 `GET http://<ip>:47800/health` 回應 200 且 `mac` 正規化後相符為準。
 
-| 階段 | 方式 | 說明 |
-|---|---|---|
-| Phase 1（還沒有 Agent） | **讀 ARP 表** | 對整個子網（例如 `192.168.1.1–254`）各送一個小 UDP 封包，讓手機的 ARP 表填滿，再讀 `/proc/net/arp` 找出對應 MAC 的 IP。Android 7.x 允許一般 App 讀這個檔；**Android 10 以後就被擋了**，所以這招只適用 A3 這類舊手機 |
-| Phase 2（有 Agent 之後） | **Agent 廣播公告** | Agent 每 5 秒在區網廣播自己的 MAC、IP、port，App 收到後比對 MAC。不受 Android 版本限制，之後換新手機也能用，是最終做法 |
-
-流程：
-
-```
-有快取的 IP → 直接連
-  連不上 → 重新解析（等 Agent 公告，或掃描 + 讀 ARP）→ 更新快取
-```
-
-注意：ARP 表裡的資料在主機關機後還會殘留一段時間，所以 **ARP 只用來找 IP，不用來判斷主機是否開機**。開機狀態一律以 TCP 連線或 Agent 回應為準。
-
-### 4.5 狀態機
+### 4.5 狀態機與開關機偵測
 
 ```
-OFF ──按下開機鍵──▶ BOOTING ──Agent 有回應──▶ ONLINE
- ▲                    │ 120 秒逾時                │ 連續 3 次輪詢失敗
- └────────────────────┴───────────────────────────┘
+OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ ONLINE
+ ▲                   │ 120 秒逾時（顯示「開機失敗」）   │  ▲
+ │                   └─────────────────────────────┘  │  │ 超過 120 秒仍成功
+ │                                                    │  │ （顯示「關機失敗」）
+ │ 連續 3 次 /health 失敗                              │  │
+ ├────────────────────── ONLINE ──────────────────────┘  │
+ │                                                       │
+ │ 連續 3 次 /health 失敗      長按 2 秒 + 確認對話框「確定」│
+ └─────────────────── SHUTTING_DOWN ◀────────────────────┘
 ```
 
-- `OFF`：每 5 秒檢查一次主機（偵測手動開機的情況）。
-- `ONLINE`：每 1–2 秒抓一次 `/metrics`。
-- 按下關機後先標記「關機中」，就不會被判斷成異常離線。
+- **輪詢**：每 5 秒送一次 `GET http://<ip>:47800/health`（逾時 2 秒）。
+- **關機**：在 `ONLINE` 長按大按鈕 2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-Token`，逾時 3 秒）。
+  - 回應 `401`：顯示「Token 錯誤」，維持 `ONLINE`。
+  - 連線失敗：顯示錯誤訊息，維持 `ONLINE`。
 
-### 4.6 讓手機像一顆固定的按鈕
+### 4.6 螢幕保持與使用方式
 
 | 需求 | 做法 |
 |---|---|
-| 螢幕常亮 | `FLAG_KEEP_SCREEN_ON`；開發者選項「充電時保持螢幕開啟」 |
-| 亮度 | A3 是 IPS LCD，黑底不會比較省電（背光一樣亮），也不太有烙印問題。主機關機時，由 App 把亮度調到最低；已開機時恢復正常亮度；可設定夜間時段自動調暗 |
-| 開機自動開啟 App | 把 App 宣告成**桌面啟動器（HOME）**，設為預設桌面，手機重開後直接進入 App |
-| 防止誤跳出 | Android 內建的「螢幕固定」（App pinning） |
+| 螢幕常亮 | `FLAG_KEEP_SCREEN_ON`；搭配開發者選項「充電時保持螢幕開啟」 |
+| 全螢幕 | 沉浸式隱藏狀態列與導覽列 |
+| 亮度 | 不在 App 內強制調整亮度，由手機系統亮度自行控制 |
+| 進入設定 | 主畫面右上角長按 2 秒，避免誤觸 |
 | 擺放 | 手機支架，接充電器 |
 
 **電池注意**：手機長期插電、電量維持 100%，電池容易老化甚至膨脹，舊手機尤其要注意。可以用定時智慧插座讓它充放電循環，並定期檢查有沒有鼓起來。
 
 ---
 
-## 5. 主機 Agent（Phase 2）
+## 5. 主機 Agent（`agent/`）
 
-### 5.1 選項
+### 5.1 技術架構
 
-| 方案 | 優點 | 缺點 |
-|---|---|---|
-| **A. 自己寫小程式（推薦）** | 監控 + 關機一次搞定，格式自己決定 | 要寫一點 C# |
-| B. 直接用 LibreHardwareMonitor 的內建網頁伺服器 | 零程式碼就有完整感測器數據（JSON） | 不能關機；JSON 結構很深、比較難解析 |
+- **.NET 10 LTS** Worker Service + ASP.NET Core Minimal API，以 Windows 服務執行（`UseWindowsService`）。
+- 發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。
+- **純被動模式**：不發送任何 UDP 廣播、多播封包，亦不啟用 mDNS 或任何服務探索。
 
-方案 B 適合想先看到監控畫面的時候。方案 A 是最後的形態。
+### 5.2 API（監聽 `0.0.0.0:47800`）
 
-### 5.2 方案 A：.NET 小程式
+| Method | Path | 驗證 | 說明 |
+|---|---|---|---|
+| `GET` | `/health` | 無 | 回傳 `{ "hostname": "...", "mac": "AA:BB:CC:DD:EE:FF", "uptimeSec": 123 }` |
+| `POST` | `/power/shutdown` | `X-Token` | 執行 `shutdown /s /t 10`（10 秒後關機） |
+| `POST` | `/power/cancel` | `X-Token` | 執行 `shutdown /a`（取消已排程的關機） |
 
-- .NET Worker Service，註冊成 Windows 服務（開機自動執行、不需要登入）。
-- 指標來源：Performance Counters（CPU、RAM、硬碟、網路）、NVML（NVIDIA GPU）、LibreHardwareMonitorLib（溫度，需要系統管理員權限，可以之後再加）。
-- 發佈成單一執行檔，用一支 PowerShell 腳本安裝服務並開防火牆（只允許區網連線，設定檔選「私人」）。
-- 每 5 秒對區網廣播一個 UDP 公告封包 `{ "mac": "...", "port": 47800, "hostname": "..." }`，讓手機用 MAC 認出主機（見 §4.4）。
-
-**API（只有四個）**
-
-| Method | Path | 說明 |
-|---|---|---|
-| GET | `/health` | 有回應就代表已開機 |
-| GET | `/metrics` | 監控快照 |
-| POST | `/power/shutdown` | 10 秒後關機 |
-| POST | `/power/restart` | 10 秒後重啟 |
-
-請求帶一個固定的 Token（`X-Token` header），在手機設定頁輸入一次即可。只在區網內使用，用 HTTP 就可以。
-
-**`/metrics` 範例**
-
-```json
-{
-  "cpu":  { "usage": 23.5, "tempC": 52.0 },
-  "mem":  { "usedMB": 14200, "totalMB": 32768 },
-  "gpu":  { "name": "RTX 4070", "usage": 8.0, "tempC": 41.0 },
-  "disk": [{ "name": "C:", "usedGB": 410, "totalGB": 1000 }],
-  "net":  { "rxKBps": 120, "txKBps": 8 },
-  "uptimeSec": 3600
-}
-```
-
-拿不到的欄位回 `null`，手機端就不顯示那一格。日後的 Linux 版 Agent 也用同一份格式。
+- `mac` 自動取自「有預設閘道、狀態為 Up 的實體乙太網路卡」；亦可在 `appsettings.json` 的 `Mac` 欄位手動指定。
+- `install.ps1` 以系統管理員權限將執行檔安裝至 `C:\Program Files\WolAgent\`、首次安裝自動產生隨機 Token 寫入 `appsettings.json` 並顯示於畫面、以 `sc.exe` 註冊自動啟動且異常自動重啟的服務、並建立僅限「私人（Private）」網路設定檔的 TCP 47800 防火牆規則。
+- `uninstall.ps1` 停止並移除服務、防火牆規則與安裝目錄。
 
 ---
 
-## 6. 多台機器（Phase 3）
+## 6. 多台機器（後續擴充）
 
-- 設定頁可以新增多台主機（名稱、MAC、Token），IP 一樣由 MAC 自動找出。
-- 主畫面左右滑動切換主機，或做成格狀：每格一顆開機鍵 + 狀態燈，點進去看監控。
-- Linux 主機的 Agent：讀 `/proc`、`/sys`，關機用 `systemctl poweroff`。
-- 設定資料從 Phase 1 就存成清單（`List<Host>`），之後不用改格式。
+- 設定資料已存成清單（`List<Host>`），未來新增多台主機 UI 時無須更改 DataStore 結構。
 
 ---
 
 ## 7. 開發階段
 
-| 階段 | 內容 | 預估 |
-|---|---|---|
-| **Phase 0** | 主機 WOL 設定，用現成 App 驗證 | 半天 |
-| **Phase 1** | 手機 App：設定頁、大開機鍵、TCP 判斷開機、全螢幕常亮、設為桌面 | 2–3 天 |
-| **Phase 2** | Windows Agent + 監控儀表板 + 長按關機／重啟 | 3–5 天 |
-| **Phase 3** | 多台機器、Linux Agent | 視需求 |
+| 階段 | 內容 |
+|---|---|
+| **Phase 0** | 主機 BIOS / Realtek 網卡 WOL 設定與區網廣播驗證 |
+| **Phase 1（目前範圍）** | 手機 App（WOL 開機、`/health` 偵測、長按關機、固定 IP／ARP 解析與除錯顯示）+ Windows Agent 服務（`/health`、`/power/shutdown`、`/power/cancel`） |
+| **後續擴充** | 多台主機切換 UI 或其他依需求新增的功能 |
 
-**Phase 1 完成條件**
-- 手機重開後自動進入 App。
-- 主機關機時按下按鈕，10 秒內通電，畫面自動從「開機中」變成「已開機」。
-
-**Phase 2 完成條件**
-- 儀表板每 1–2 秒更新。
-- 長按關機，主機 10 秒後關機，手機畫面回到開機鍵。
+**目前完成條件**
+- 主機關機時點擊開機鍵，成功通電並於 Agent 啟動後由「開機中…」自動變為「已開機（長按關機）」。
+- 主機開機時長按 2 秒並按「確定」，主機於 10 秒後關機，手機畫面由「關機中…」回到「開機」。
+- Token 錯誤時提示「Token 錯誤」並維持在線；主機更換 DHCP IP 時可由 ARP 重新找到並恢復偵測。
 
 ---
 

@@ -7,8 +7,10 @@ import com.wol.app.data.Host
 import com.wol.app.data.SettingsRepository
 import com.wol.app.data.settingsDataStore
 import com.wol.app.network.AndroidHostNetworkClient
+import com.wol.app.network.HealthCheckResult
 import com.wol.app.network.HostNetworkClient
 import com.wol.app.network.NetworkMath
+import com.wol.app.network.ShutdownResult
 import com.wol.app.state.HostEvent
 import com.wol.app.state.HostMachineState
 import com.wol.app.state.HostStateMachine
@@ -22,15 +24,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class HostUiState(
     val host: Host = Host(),
     val machine: HostMachineState = HostMachineState(),
     val detectedBroadcast: String = "",
     val isSettingsOpen: Boolean = false,
-    val bootingElapsedSec: Int = 0,
-    val nowMs: Long = System.currentTimeMillis(),
+    val transitionElapsedSec: Int = 0,
     val wolErrorMessage: String? = null,
+    val lastHealthResultText: String = "尚未探測",
     val isLoaded: Boolean = false,
 ) {
     val effectiveBroadcast: String
@@ -39,6 +44,14 @@ data class HostUiState(
 
     val isHostConfigured: Boolean
         get() = MacAddress.isValid(host.mac)
+
+    val resolvedIpDisplay: String
+        get() {
+            val fixed = host.fixedIp.trim()
+            if (fixed.isNotEmpty()) return "$fixed（固定 IP）"
+            val ip = machine.resolvedIp ?: host.cachedIp
+            return ip ?: "尚未解析"
+        }
 }
 
 class HostViewModel(
@@ -53,8 +66,7 @@ class HostViewModel(
 
     private var pollingJob: Job? = null
     private var tickerJob: Job? = null
-    private var lastConfiguredMac: String? = null
-    private var offPollCycleCount: Int = 0
+    private var lastConfigSignature: Pair<String?, String>? = null
 
     init {
         refreshDetectedBroadcast()
@@ -66,12 +78,12 @@ class HostViewModel(
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.primaryHostFlow.collect { host ->
-                val normalizedMac = MacAddress.normalizeOrNull(host.mac)
-                val macChanged = lastConfiguredMac != null && normalizedMac != lastConfiguredMac
-                lastConfiguredMac = normalizedMac
+                val signature = MacAddress.normalizeOrNull(host.mac) to host.fixedIp.trim()
+                val configChanged = lastConfigSignature != null && signature != lastConfigSignature
+                lastConfigSignature = signature
 
                 _uiState.update { current ->
-                    val nextMachine = if (macChanged) {
+                    val nextMachine = if (configChanged) {
                         HostStateMachine.reduce(current.machine, HostEvent.HostConfigChanged)
                     } else {
                         current.machine
@@ -83,8 +95,7 @@ class HostViewModel(
                     )
                 }
 
-                if (macChanged) {
-                    offPollCycleCount = 0
+                if (configChanged) {
                     restartPolling(immediate = true)
                 }
             }
@@ -108,18 +119,21 @@ class HostViewModel(
     fun saveHostSettings(
         name: String,
         mac: String,
+        fixedIp: String,
         broadcastOverride: String,
-        probePorts: List<Int>,
+        token: String,
         bootTimeoutSec: Int,
     ) {
         val currentHost = _uiState.value.host
         val normalizedMac = MacAddress.normalize(mac)
         val macChanged = MacAddress.normalizeOrNull(currentHost.mac) != normalizedMac
+        val trimmedFixedIp = fixedIp.trim()
         val updated = currentHost.copy(
             name = name.trim().ifEmpty { "Windows 主機" },
             mac = normalizedMac,
+            fixedIp = trimmedFixedIp,
             broadcastOverride = broadcastOverride.trim(),
-            probePorts = probePorts.ifEmpty { Host.DEFAULT_PROBE_PORTS },
+            token = token.trim(),
             bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
             cachedIp = if (macChanged) null else currentHost.cachedIp,
         )
@@ -150,7 +164,7 @@ class HostViewModel(
                     current.machine,
                     HostEvent.PowerButtonPressed(nowMs = now),
                 ),
-                bootingElapsedSec = 0,
+                transitionElapsedSec = 0,
                 wolErrorMessage = null,
             )
         }
@@ -171,6 +185,66 @@ class HostViewModel(
         restartPolling(immediate = false)
     }
 
+    fun onConfirmShutdown() {
+        val snapshot = _uiState.value
+        if (snapshot.machine.status != HostStatus.ONLINE) return
+
+        val targetIp = snapshot.host.fixedIp.trim()
+            .ifEmpty { snapshot.machine.resolvedIp ?: snapshot.host.cachedIp.orEmpty() }
+        if (!NetworkMath.isValidIpv4(targetIp)) {
+            _uiState.update { current ->
+                current.copy(
+                    machine = HostStateMachine.reduce(
+                        current.machine,
+                        HostEvent.ShutdownRequestFailed("無法取得主機 IP"),
+                    ),
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            when (val result = networkClient.requestShutdown(targetIp, snapshot.host.token)) {
+                ShutdownResult.Accepted -> {
+                    val now = System.currentTimeMillis()
+                    _uiState.update { current ->
+                        current.copy(
+                            machine = HostStateMachine.reduce(
+                                current.machine,
+                                HostEvent.ShutdownRequested(nowMs = now),
+                            ),
+                            transitionElapsedSec = 0,
+                            wolErrorMessage = null,
+                        )
+                    }
+                    restartPolling(immediate = false)
+                }
+
+                ShutdownResult.Unauthorized -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            machine = HostStateMachine.reduce(
+                                current.machine,
+                                HostEvent.ShutdownRequestFailed("Token 錯誤"),
+                            ),
+                        )
+                    }
+                }
+
+                is ShutdownResult.Failure -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            machine = HostStateMachine.reduce(
+                                current.machine,
+                                HostEvent.ShutdownRequestFailed("連線失敗：${result.reason}"),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
@@ -178,23 +252,31 @@ class HostViewModel(
                 delay(TICKER_INTERVAL_MS)
                 val now = System.currentTimeMillis()
                 _uiState.update { current ->
-                    if (current.machine.status == HostStatus.BOOTING) {
+                    val status = current.machine.status
+                    if (status == HostStatus.BOOTING || status == HostStatus.SHUTTING_DOWN) {
                         val nextMachine = HostStateMachine.reduce(
                             current.machine,
-                            HostEvent.BootTimeoutTick(
+                            HostEvent.TimeoutTick(
                                 nowMs = now,
                                 bootTimeoutSec = current.host.bootTimeoutSec,
+                                shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
                             ),
                         )
-                        val startedAt = nextMachine.bootingStartedAtMs ?: now
+                        val startedAt = nextMachine.transitionStartedAtMs ?: now
                         val elapsed = ((now - startedAt) / 1_000L).toInt().coerceAtLeast(0)
                         current.copy(
                             machine = nextMachine,
-                            bootingElapsedSec = if (nextMachine.status == HostStatus.BOOTING) elapsed else 0,
-                            nowMs = now,
+                            transitionElapsedSec = if (
+                                nextMachine.status == HostStatus.BOOTING ||
+                                nextMachine.status == HostStatus.SHUTTING_DOWN
+                            ) {
+                                elapsed
+                            } else {
+                                0
+                            },
                         )
                     } else {
-                        current.copy(nowMs = now)
+                        current
                     }
                 }
             }
@@ -205,18 +287,22 @@ class HostViewModel(
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
             if (!immediate) {
-                delay(HostStateMachine.pollIntervalMs(_uiState.value.machine.status))
+                delay(HostStateMachine.POLL_INTERVAL_MS)
             }
             while (isActive) {
                 val snapshot = _uiState.value
                 if (snapshot.isLoaded && snapshot.isHostConfigured) {
-                    val reachableIp = probeHost(snapshot.host, snapshot.machine.status)
+                    val outcome = pollAgentHealth(snapshot.host)
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
-                        val event = if (reachableIp != null) {
-                            HostEvent.ProbeSucceeded(ip = reachableIp, nowMs = now)
+                        val event = if (outcome.onlineIp != null) {
+                            HostEvent.HealthSucceeded(
+                                ip = outcome.onlineIp,
+                                nowMs = now,
+                                shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                            )
                         } else {
-                            HostEvent.ProbeFailed(
+                            HostEvent.HealthFailed(
                                 nowMs = now,
                                 bootTimeoutSec = current.host.bootTimeoutSec,
                             )
@@ -224,62 +310,95 @@ class HostViewModel(
                         val nextMachine = HostStateMachine.reduce(current.machine, event)
                         current.copy(
                             machine = nextMachine,
-                            nowMs = now,
+                            lastHealthResultText = formatHealthSummary(now, outcome.summary),
                             wolErrorMessage = if (nextMachine.status == HostStatus.ONLINE) null else current.wolErrorMessage,
                         )
                     }
                 }
-
-                val interval = HostStateMachine.pollIntervalMs(_uiState.value.machine.status)
-                delay(interval)
+                delay(HostStateMachine.POLL_INTERVAL_MS)
             }
         }
     }
 
     /**
-     * Resolves host IP using cache first, then subnet UDP scan + `/proc/net/arp` on failure.
-     * ARP is NEVER used to determine power state; only a successful TCP connect returns non-null.
+     * IP lookup & /health check order:
+     * 1. Fixed IP (if configured): query /health directly; never run ARP scan.
+     * 2. Cached IP: query /health; on MAC mismatch clear cache and re-resolve via ARP.
+     * 3. ARP lookup (only on cache miss, connection failure, or MAC mismatch):
+     *    reads /proc/net/arp first, scans subnet at most once every 60s if missing, then verifies via /health.
      */
-    private suspend fun probeHost(host: Host, status: HostStatus): String? {
-        val ports = host.probePorts.ifEmpty { Host.DEFAULT_PROBE_PORTS }
-        val cachedIp = host.cachedIp?.takeIf { NetworkMath.isValidIpv4(it) }
-
-        if (cachedIp != null) {
-            if (networkClient.probeTcpAny(cachedIp, ports)) {
-                offPollCycleCount = 0
-                return cachedIp
+    private suspend fun pollAgentHealth(host: Host): HealthPollOutcome {
+        val fixedIp = host.fixedIp.trim()
+        if (NetworkMath.isValidIpv4(fixedIp)) {
+            return when (val res = networkClient.checkAgentHealth(fixedIp, host.mac)) {
+                is HealthCheckResult.Online ->
+                    HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                is HealthCheckResult.MacMismatch ->
+                    HealthPollOutcome(null, "MAC 不符 (${res.ip} 回報 ${res.reportedMac})")
+                is HealthCheckResult.Failure ->
+                    HealthPollOutcome(null, "連線失敗 (${res.ip}: ${res.reason})")
             }
         }
 
-        val shouldResolveArp = when (status) {
-            HostStatus.BOOTING, HostStatus.ONLINE -> true
-            HostStatus.OFF -> {
-                if (cachedIp == null) {
-                    true
-                } else {
-                    offPollCycleCount = (offPollCycleCount + 1) % OFF_ARP_RESCAN_EVERY_N_CYCLES
-                    offPollCycleCount == 0
+        val cachedIp = host.cachedIp?.takeIf { NetworkMath.isValidIpv4(it) }
+        var firstFailureSummary: String? = null
+        var clearedDueToMismatch = false
+
+        if (cachedIp != null) {
+            when (val res = networkClient.checkAgentHealth(cachedIp, host.mac)) {
+                is HealthCheckResult.Online -> {
+                    return HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                }
+                is HealthCheckResult.MacMismatch -> {
+                    settingsRepository.updateCachedIp(host.id, null)
+                    clearedDueToMismatch = true
+                    firstFailureSummary = "MAC 不符 (${res.ip} 回報 ${res.reportedMac}，已清快取重查)"
+                }
+                is HealthCheckResult.Failure -> {
+                    firstFailureSummary = "連線失敗 (${res.ip}: ${res.reason})"
                 }
             }
         }
 
-        if (!shouldResolveArp) return null
+        val discoveredIp = networkClient.resolveIpByMac(host.mac, System.currentTimeMillis())
+        if (discoveredIp == null) {
+            return HealthPollOutcome(
+                onlineIp = null,
+                summary = firstFailureSummary ?: "ARP 找不到對應 MAC 的 IP",
+            )
+        }
 
-        val discoveredIp = networkClient.resolveIpByMac(host.mac) ?: return null
-        if (discoveredIp != cachedIp) {
+        if (discoveredIp != cachedIp || clearedDueToMismatch) {
             settingsRepository.updateCachedIp(host.id, discoveredIp)
-            return if (networkClient.probeTcpAny(discoveredIp, ports)) discoveredIp else null
+            return when (val res = networkClient.checkAgentHealth(discoveredIp, host.mac)) {
+                is HealthCheckResult.Online ->
+                    HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                is HealthCheckResult.MacMismatch -> {
+                    settingsRepository.updateCachedIp(host.id, null)
+                    HealthPollOutcome(null, "MAC 不符 (${res.ip} 回報 ${res.reportedMac})")
+                }
+                is HealthCheckResult.Failure ->
+                    HealthPollOutcome(null, "連線失敗 (${res.ip}: ${res.reason})")
+            }
         }
 
-        // Same IP as cached: only re-probe during BOOTING in case host came up during ARP scan window
-        if (status == HostStatus.BOOTING && networkClient.probeTcpAny(discoveredIp, ports)) {
-            return discoveredIp
-        }
-        return null
+        return HealthPollOutcome(
+            onlineIp = null,
+            summary = firstFailureSummary ?: "連線失敗 ($discoveredIp)",
+        )
     }
+
+    private fun formatHealthSummary(nowMs: Long, summary: String): String {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowMs))
+        return "[$time] $summary"
+    }
+
+    private data class HealthPollOutcome(
+        val onlineIp: String?,
+        val summary: String,
+    )
 
     companion object {
         private const val TICKER_INTERVAL_MS = 1_000L
-        private const val OFF_ARP_RESCAN_EVERY_N_CYCLES = 3
     }
 }

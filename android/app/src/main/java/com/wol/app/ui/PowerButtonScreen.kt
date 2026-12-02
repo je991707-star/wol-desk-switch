@@ -9,9 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,35 +45,68 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wol.app.state.HostStatus
 import com.wol.app.ui.theme.AccentAmber
 import com.wol.app.ui.theme.AccentCyan
+import com.wol.app.ui.theme.AccentGreen
 import com.wol.app.ui.theme.BgDark
 import com.wol.app.ui.theme.BorderSubtle
+import com.wol.app.ui.theme.ErrorRed
 import com.wol.app.ui.theme.SurfaceDark
 import com.wol.app.ui.theme.TextPrimary
 import com.wol.app.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun PowerButtonScreen(
     hostName: String,
+    status: HostStatus,
     isHostConfigured: Boolean,
+    transitionElapsedSec: Int,
     errorMessage: String?,
     onPowerClick: () -> Unit,
+    onConfirmShutdown: () -> Unit,
     onOpenSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    var isPressed by remember { mutableStateOf(false) }
+    var shutdownHoldProgress by remember { mutableFloatStateOf(0f) }
+    var showShutdownDialog by remember { mutableStateOf(false) }
+
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
         label = "powerButtonScale",
     )
+
+    val ringColor = when (status) {
+        HostStatus.OFF -> if (isHostConfigured) AccentCyan else BorderSubtle
+        HostStatus.BOOTING -> AccentCyan
+        HostStatus.ONLINE -> AccentGreen
+        HostStatus.SHUTTING_DOWN -> AccentAmber
+    }
+
+    val iconColor = when (status) {
+        HostStatus.OFF -> if (isHostConfigured) AccentCyan else TextSecondary
+        HostStatus.BOOTING -> AccentCyan
+        HostStatus.ONLINE -> AccentGreen
+        HostStatus.SHUTTING_DOWN -> AccentAmber
+    }
+
+    val buttonLabel = when (status) {
+        HostStatus.OFF -> "開機"
+        HostStatus.BOOTING -> "開機中…"
+        HostStatus.ONLINE -> "已開機（長按關機）"
+        HostStatus.SHUTTING_DOWN -> "關機中…"
+    }
 
     Column(
         modifier = modifier
@@ -76,9 +116,7 @@ fun PowerButtonScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = hostName,
@@ -87,67 +125,114 @@ fun PowerButtonScreen(
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                color = SurfaceDark,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(999.dp)),
-            ) {
-                Text(
-                    text = "關機中",
-                    color = TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                )
-            }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val ringColor = if (isHostConfigured) AccentCyan else BorderSubtle
-            val iconColor = if (isHostConfigured) AccentCyan else TextSecondary
-
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .scale(scale)
-                    .size(220.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                SurfaceDark,
-                                Color(0xFF0A0E14),
-                            ),
-                        ),
-                    )
-                    .border(width = 4.dp, color = ringColor, shape = CircleShape)
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = {
-                            triggerVibration(context, durationMs = 60L)
-                            onPowerClick()
-                        },
-                    ),
+                modifier = Modifier.size(252.dp),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                if (status == HostStatus.BOOTING || status == HostStatus.SHUTTING_DOWN) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(252.dp),
+                        color = ringColor,
+                        trackColor = BorderSubtle,
+                        strokeWidth = 5.dp,
+                    )
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .scale(scale)
+                        .size(232.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    SurfaceDark,
+                                    Color(0xFF0A0E14),
+                                ),
+                            ),
+                        )
+                        .border(width = 4.dp, color = ringColor, shape = CircleShape)
+                        .pointerInput(status, isHostConfigured) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (status == HostStatus.OFF) {
+                                        triggerVibration(context, durationMs = 60L)
+                                        onPowerClick()
+                                    }
+                                },
+                                onPress = {
+                                    isPressed = true
+                                    if (status == HostStatus.ONLINE) {
+                                        val startTime = System.currentTimeMillis()
+                                        val timerJob = scope.launch {
+                                            while (true) {
+                                                val elapsed = System.currentTimeMillis() - startTime
+                                                shutdownHoldProgress =
+                                                    (elapsed.toFloat() / SHUTDOWN_HOLD_DURATION_MS).coerceIn(0f, 1f)
+                                                if (elapsed >= SHUTDOWN_HOLD_DURATION_MS) {
+                                                    triggerVibration(context, durationMs = 65L)
+                                                    showShutdownDialog = true
+                                                    break
+                                                }
+                                                delay(25L)
+                                            }
+                                        }
+                                        tryAwaitRelease()
+                                        timerJob.cancel()
+                                        shutdownHoldProgress = 0f
+                                    } else {
+                                        tryAwaitRelease()
+                                    }
+                                    isPressed = false
+                                },
+                            )
+                        },
                 ) {
-                    PowerSymbolIcon(
-                        color = iconColor,
-                        modifier = Modifier.size(84.dp),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "開機",
-                        color = if (isHostConfigured) TextPrimary else TextSecondary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                    )
+                    if (status == HostStatus.ONLINE && shutdownHoldProgress > 0f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val stroke = 6.dp.toPx()
+                            drawArc(
+                                color = ErrorRed,
+                                startAngle = -90f,
+                                sweepAngle = 360f * shutdownHoldProgress,
+                                useCenter = false,
+                                topLeft = Offset(stroke, stroke),
+                                size = Size(size.width - stroke * 2f, size.height - stroke * 2f),
+                                style = Stroke(width = stroke, cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                    ) {
+                        PowerSymbolIcon(
+                            color = iconColor,
+                            modifier = Modifier.size(72.dp),
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = buttonLabel,
+                            color = if (status == HostStatus.OFF && !isHostConfigured) TextSecondary else TextPrimary,
+                            fontSize = if (status == HostStatus.ONLINE) 18.sp else 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (status == HostStatus.BOOTING || status == HostStatus.SHUTTING_DOWN) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "$transitionElapsedSec 秒",
+                                color = TextSecondary,
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -180,7 +265,7 @@ fun PowerButtonScreen(
                     Text(text = "前往設定", color = AccentCyan)
                 }
             } else {
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(44.dp))
             }
         }
 
@@ -189,6 +274,30 @@ fun PowerButtonScreen(
             color = TextSecondary.copy(alpha = 0.65f),
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
+        )
+    }
+
+    if (showShutdownDialog && status == HostStatus.ONLINE) {
+        AlertDialog(
+            onDismissRequest = { showShutdownDialog = false },
+            title = { Text("確認關機") },
+            text = { Text("確定要關閉「$hostName」嗎？主機將在 10 秒後關機。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showShutdownDialog = false
+                        onConfirmShutdown()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed),
+                ) {
+                    Text("確定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showShutdownDialog = false }) {
+                    Text("取消")
+                }
+            },
         )
     }
 }
@@ -241,3 +350,5 @@ fun triggerVibration(context: Context, durationMs: Long) {
         }
     }
 }
+
+private const val SHUTDOWN_HOLD_DURATION_MS = 2_000L

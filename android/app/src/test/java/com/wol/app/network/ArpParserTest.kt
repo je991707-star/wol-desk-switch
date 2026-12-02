@@ -7,7 +7,7 @@ import org.junit.Test
 class ArpParserTest {
     private val sampleArpTable = """
         IP address       HW type     Flags       HW address            Mask     Device
-        192.168.1.1      0x1         0x2         aa:bb:cc:00:00:01     *        wlan0
+        192.168.1.1      0x1         0x2         aa:bb:cc:0:0:1        *        wlan0
         192.168.1.42     0x1         0x2         d4:5d:64:12:34:56     *        wlan0
         192.168.1.99     0x1         0x0         00:00:00:00:00:00     *        wlan0
         192.168.1.100    0x1         0x0         d4:5d:64:12:34:56     *        wlan0
@@ -16,7 +16,7 @@ class ArpParserTest {
     """.trimIndent()
 
     @Test
-    fun parsesOnlyCompleteValidEntries() {
+    fun parsesOnlyCompleteValidEntriesAndZeroPadsMac() {
         val entries = ArpParser.parse(sampleArpTable)
         assertEquals(3, entries.size)
         assertEquals("192.168.1.1", entries[0].ipAddress)
@@ -28,7 +28,8 @@ class ArpParserTest {
     }
 
     @Test
-    fun findsIpForMacIgnoringCaseAndSeparator() {
+    fun findsIpForMacIgnoringCaseSeparatorAndLeadingZeros() {
+        assertEquals("192.168.1.1", ArpParser.findIpForMac(sampleArpTable, "AA-BB-CC-00-00-01"))
         assertEquals("192.168.1.42", ArpParser.findIpForMac(sampleArpTable, "D4-5D-64-12-34-56"))
         assertEquals("192.168.1.42", ArpParser.findIpForMac(sampleArpTable, "d4:5d:64:12:34:56"))
         assertEquals("10.0.0.5", ArpParser.findIpForMac(sampleArpTable, "11:22:33:44:55:66"))

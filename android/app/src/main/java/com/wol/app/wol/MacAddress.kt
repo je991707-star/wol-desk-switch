@@ -2,11 +2,12 @@ package com.wol.app.wol
 
 /**
  * Pure Kotlin MAC address parser, validator, and normalizer.
- * Accepts 6 hex byte pairs separated uniformly by ':' or '-'.
+ * Accepts 6 hex octets (1 or 2 hex digits each) separated uniformly by ':' or '-'.
+ * Normalization outputs uppercase colon-separated 2-digit octets (e.g. "0A:0B:CC:DD:EE:FF").
  */
 object MacAddress {
-    private val COLON_REGEX = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
-    private val HYPHEN_REGEX = Regex("^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$")
+    private val COLON_REGEX = Regex("^([0-9A-Fa-f]{1,2}:){5}[0-9A-Fa-f]{1,2}$")
+    private val HYPHEN_REGEX = Regex("^([0-9A-Fa-f]{1,2}-){5}[0-9A-Fa-f]{1,2}$")
 
     fun isValid(input: String): Boolean {
         val trimmed = input.trim()
@@ -29,7 +30,8 @@ object MacAddress {
     }
 
     /**
-     * Normalizes a valid MAC address to uppercase colon-separated form (e.g. "AA:BB:CC:DD:EE:FF").
+     * Normalizes a valid MAC address to uppercase colon-separated form with leading zeros
+     * (e.g. "a-b-cc-d-ee-ff" -> "0A:0B:CC:0D:EE:FF").
      */
     fun normalizeOrNull(input: String): String? {
         val bytes = parseOrNull(input) ?: return null
