@@ -480,6 +480,9 @@ html, body {
   line-height: 18px;
   font-weight: 400;
   color: var(--ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: 6px;
 }
 
 .disk-val {
@@ -488,6 +491,8 @@ html, body {
   font-weight: 400;
   color: var(--ink);
   text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .disk-track {

@@ -474,10 +474,10 @@
       var disk = valid[u];
       var node = cachedDiskNodes[u];
       var freeGiB = Math.max(0, disk.totalGB - disk.usedGB);
-      var freePct = clamp(freeGiB / disk.totalGB * 100, 0, 100);
+      var usedPct = clamp(disk.usedGB / disk.totalGB * 100, 0, 100);
       node.nameEl.textContent = disk.name;
-      node.valEl.textContent = freeGiB.toFixed(1) + " / " + disk.totalGB.toFixed(1) + " GiB";
-      node.fillEl.style.width = freePct.toFixed(1) + "%";
+      node.valEl.textContent = "剩餘 " + freeGiB.toFixed(1) + " / " + disk.totalGB.toFixed(1) + " GiB";
+      node.fillEl.style.width = usedPct.toFixed(1) + "%";
     }
 
     return true;
