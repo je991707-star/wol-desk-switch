@@ -50,15 +50,15 @@ func mockAllPassReport() diagnostics.Report {
 
 func mockFailReport() diagnostics.Report {
 	items := []diagnostics.CheckItem{
-		{ID: diagnostics.IDFastStartup, Title: "快速啟動", Status: diagnostics.StatusFail, Current: "開啟", Recommended: "關閉", Detail: "開啟快速啟動會使關機進入混合休眠（S4），許多主機板在此狀態下無法透過 Magic Packet 喚醒，建議關閉。", Fixable: true},
+		{ID: diagnostics.IDFastStartup, Title: "快速啟動", Status: diagnostics.StatusFail, Current: "已開啟", Recommended: "關閉", Detail: "開啟快速啟動會使關機進入混合休眠（S4），許多主機板在此狀態下無法透過 Magic Packet 喚醒，建議關閉。", Fixable: true},
 		{ID: diagnostics.IDWired, Title: "連線方式", Status: diagnostics.StatusOK, Current: "有線（乙太網路）", Recommended: "有線", Detail: "目前透過有線乙太網路連線，符合 Wake-on-LAN 需求。"},
 		{ID: diagnostics.IDMacMatch, Title: "配對 MAC", Status: diagnostics.StatusOK, Current: "一致（AA:BB:CC:DD:EE:FF）", Recommended: "AA:BB:CC:DD:EE:FF", Detail: "配對使用的 MAC 位址與實體有線網卡一致。"},
 		{ID: diagnostics.IDWakeEnabled, Title: "允許此裝置喚醒電腦", Status: diagnostics.StatusOK, Current: "開啟", Recommended: "開啟", Detail: "網卡「乙太網路」已開啟「允許此裝置喚醒電腦」。"},
-		{ID: diagnostics.IDMagicOnly, Title: "只允許 Magic 封包喚醒", Status: diagnostics.StatusFail, Current: "關閉", Recommended: "開啟", Detail: "網卡「乙太網路」尚未勾選「只允許 Magic 封包喚醒」，可能導致區網封包誤喚醒。", Fixable: true},
+		{ID: diagnostics.IDMagicOnly, Title: "只允許 Magic 封包喚醒", Status: diagnostics.StatusOK, Current: "開啟", Recommended: "開啟", Detail: "網卡「乙太網路」已開啟「只允許 Magic 封包喚醒」。"},
 		{ID: diagnostics.IDWolMagic, Title: "Wake on Magic Packet", Status: diagnostics.StatusFail, Current: "關閉", Recommended: "開啟", Detail: "屬性 *WakeOnMagicPacket 目前為「關閉」，建議改為「開啟」。", Fixable: true, Disruptive: true},
 		{ID: diagnostics.IDWolShutdown, Title: "關機後 WOL", Status: diagnostics.StatusOK, Current: "此網卡無此選項", Recommended: "開啟", Detail: "此網卡無關機後 WOL 進階選項，無須額外設定。"},
-		{ID: diagnostics.IDEEE, Title: "節能乙太網路", Status: diagnostics.StatusOK, Current: "關閉", Recommended: "關閉", Detail: "屬性 *EEE 已符合建議設定（關閉）。", Disruptive: true},
-		{ID: diagnostics.IDNetProfile, Title: "網路設定檔", Status: diagnostics.StatusFail, Current: "公用（HomeLAN）", Recommended: "私人", Detail: "目前網路設定檔為「公用」，Windows 防火牆會阻擋來自手機的 47800 API 與 ping 連線，建議改為「私人」。", Fixable: true},
+		{ID: diagnostics.IDEEE, Title: "節能乙太網路", Status: diagnostics.StatusFail, Current: "已開啟", Recommended: "關閉", Detail: "節能乙太網路（*EEE）可能導致關機後網卡進入低功耗而漏接喚醒封包，建議關閉。", Fixable: true, Disruptive: true},
+		{ID: diagnostics.IDNetProfile, Title: "網路設定檔", Status: diagnostics.StatusOK, Current: "私人（HomeLAN）", Recommended: "私人", Detail: "目前網路設定檔為「私人」，WolAgent 的區網防火牆規則可正常生效。"},
 		{ID: diagnostics.IDFirewall, Title: "防火牆規則", Status: diagnostics.StatusOK, Current: "兩條規則皆已啟用", Recommended: "兩條都存在且啟用", Detail: "已確認兩條防火牆規則存在且已啟用。"},
 		{ID: diagnostics.IDACPower, Title: "電源", Status: diagnostics.StatusOK, Current: "桌機（無電池）", Recommended: "接上電源", Detail: "偵測為無電池之桌上型主機，直接通過電源檢查。"},
 		{ID: diagnostics.IDBIOS, Title: "BIOS 設定", Status: diagnostics.StatusWarn, Current: "需手動確認", Recommended: "開啟 WOL、關閉 ErP", Detail: "請確認 BIOS 已開啟 Wake on LAN，並關閉 ErP／Deep Sleep"},
@@ -236,7 +236,7 @@ func TestDiagnosticsEndpointsAndSecurity(t *testing.T) {
 	if err := json.Unmarshal(recGet.Body.Bytes(), &gotRep); err != nil {
 		t.Fatalf("unmarshal /diagnostics: %v", err)
 	}
-	if !gotRep.Supported || gotRep.FailCount != 4 || updatedCount != 4 {
+	if !gotRep.Supported || gotRep.FailCount != 3 || updatedCount != 3 {
 		t.Fatalf("unexpected report: supported=%v failCount=%d updated=%d", gotRep.Supported, gotRep.FailCount, updatedCount)
 	}
 
@@ -310,11 +310,9 @@ func TestPairingPreviewServer(t *testing.T) {
 	}
 
 	mode := os.Getenv("WOL_PAIR_PREVIEW_MODE") // "running" (default) | "stopped" | "diag_ok" | "diag_fail"
-	var diagRep diagnostics.Report
+	checker := &stubChecker{report: mockAllPassReport()}
 	if mode == "diag_fail" {
-		diagRep = mockFailReport()
-	} else {
-		diagRep = mockAllPassReport()
+		checker.report = mockFailReport()
 	}
 
 	h := NewHandler(Options{
@@ -344,8 +342,9 @@ func TestPairingPreviewServer(t *testing.T) {
 				LastPhoneIP:   "192.168.1.50",
 			}
 		},
-		DiagChecker: &stubChecker{report: diagRep},
+		DiagChecker: checker,
 		DiagFixer: func(_ context.Context, _ string) error {
+			checker.report = mockAllPassReport()
 			return nil
 		},
 	})

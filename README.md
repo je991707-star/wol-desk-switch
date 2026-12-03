@@ -10,7 +10,7 @@
 
 | Android 監控儀表板（直向） | Windows 本機配對與 WOL 檢查頁 |
 |---|---|
-| ![Android 監控儀表板](docs/design/compare/主畫面（直向%20—%20監控儀表板）.png) | ![Windows 配對與 WOL 檢查頁](docs/design/compare-windows/WolAgent（桌面端%20—%20WOL檢查_全部通過）_1280x800.png) |
+| ![Android 監控儀表板](docs/design/compare/主畫面（直向%20—%20監控儀表板）.png) | ![Windows 配對與 WOL 檢查頁](docs/design/compare-windows/WolAgent（1280×800%20—%20全部通過）.png) |
 
 ---
 

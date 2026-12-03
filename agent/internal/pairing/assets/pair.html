@@ -7,130 +7,127 @@
   <link rel="stylesheet" href="/pair.css" />
 </head>
 <body>
-  <main class="page">
-    <div id="first-fail-banner" class="first-banner hidden" role="alert">
-      <span id="first-banner-text" class="first-banner-text"></span>
-      <a href="#diagnostics" class="first-banner-link">前往檢查</a>
-    </div>
+  <div class="shell">
+    <div class="shell-main">
+      <header class="header">
+        <div class="header-left">
+          <div class="brand-row">
+            <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 3v9"></path>
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+            </svg>
+            <h1 class="brand-title">WolAgent</h1>
+          </div>
 
-    <header class="header">
-      <div class="brand-row">
-        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-          <path d="M12 3v9"></path>
-          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-        </svg>
-        <h1 class="brand-title">WolAgent</h1>
-      </div>
-
-      <div id="status-row" class="status-row tabular" role="status" aria-live="polite">
-        <span id="status-led" class="status-led {{if .APIRunning}}led-online{{else}}led-offline{{end}}" aria-hidden="true"></span>
-        <span id="status-label" class="status-text {{if not .APIRunning}}is-error{{end}}">
-          {{if .APIRunning}}
-            <span>狀態</span>
-            <span>執行中</span>
-            <span id="status-detail">port {{.Port}}</span>
-          {{else}}
-            <span>狀態</span>
-            <span>錯誤</span>
-            <span id="status-detail">{{if .Error}}{{.Error}}{{else}}API 服務未執行{{end}}</span>
-          {{end}}
-        </span>
-      </div>
-    </header>
-
-    <section class="section-pair" aria-label="配對">
-      <h2 class="section-title">配對</h2>
-
-      <div id="pair-qr-panel" class="{{if not .APIRunning}}hidden{{end}}">
-        <div class="qr-frame">
-          <span class="qr-corner tl" aria-hidden="true"></span>
-          <span class="qr-corner tr" aria-hidden="true"></span>
-          <span class="qr-corner bl" aria-hidden="true"></span>
-          <span class="qr-corner br" aria-hidden="true"></span>
-          <img id="qr-img" class="qr-img" src="/qr.png" alt="WolAgent 配對 QR Code" />
-        </div>
-        <p class="qr-caption">以手機 App「掃描 QR Code 配對」掃描</p>
-      </div>
-
-      <div id="pair-offline-panel" class="offline-panel {{if .APIRunning}}hidden{{end}}">
-        <p id="offline-desc" class="offline-desc">
-          API 服務未執行，目前無法產生配對 QR Code。請確認背景服務已啟動且 port {{.Port}} 未被其他程式占用後重試。
-        </p>
-        <button id="btn-refresh" type="button" class="primary-btn">重新整理</button>
-      </div>
-    </section>
-
-    <section class="spec-table" aria-label="主機資訊">
-      <div class="spec-row">
-        <span class="spec-label">主機名稱</span>
-        <span id="info-hostname" class="spec-val">{{if .Hostname}}{{.Hostname}}{{else}}—{{end}}</span>
-      </div>
-      <div class="spec-row">
-        <span class="spec-label">MAC 位址</span>
-        <span id="info-mac" class="spec-val tabular">{{if .MAC}}{{.MAC}}{{else}}尚未偵測{{end}}</span>
-      </div>
-      <div class="spec-row spec-row-key">
-        <span class="spec-label">API Key</span>
-        <div class="key-ctrl">
-          <span id="api-key-display" class="key-val is-masked tabular" data-key="{{.APIKey}}">••••••••</span>
-          <div class="key-actions">
-            <button id="btn-toggle-key" type="button" class="outline-btn">顯示</button>
-            <button id="btn-copy-key" type="button" class="outline-btn">複製</button>
+          <div id="status-row" class="status-row tabular" role="status" aria-live="polite">
+            <span id="status-led" class="status-led {{if .APIRunning}}led-online{{else}}led-offline{{end}}" aria-hidden="true"></span>
+            <span id="status-label" class="status-text {{if not .APIRunning}}is-error{{end}}">
+              {{if .APIRunning}}執行中　port {{.Port}}{{else}}錯誤　{{if .Error}}{{.Error}}{{else}}API 服務未執行{{end}}{{end}}
+            </span>
           </div>
         </div>
-      </div>
-    </section>
 
-    <section class="section-phone" aria-label="手機連線">
-      <h2 class="section-title section-title-lined">手機連線</h2>
+        <span class="header-version tabular">v{{.Version}}</span>
+      </header>
 
-      <div id="phone-connected" class="phone-table hidden">
-        <div class="spec-row">
-          <span class="spec-label">最後連線</span>
-          <span id="phone-last-seen" class="spec-val tabular">—</span>
+      <main class="columns">
+        <section class="col-pair" aria-label="配對">
+          <h2 class="section-title">配對</h2>
+
+          <div id="pair-qr-panel" class="qr-panel {{if not .APIRunning}}hidden{{end}}">
+            <div class="qr-frame">
+              <span class="qr-corner tl" aria-hidden="true"></span>
+              <span class="qr-corner tr" aria-hidden="true"></span>
+              <span class="qr-corner bl" aria-hidden="true"></span>
+              <span class="qr-corner br" aria-hidden="true"></span>
+              <img id="qr-img" class="qr-img" src="/qr.png" alt="WolAgent 配對 QR Code" />
+            </div>
+            <p class="qr-caption">以手機 App「掃描 QR Code 配對」掃描</p>
+          </div>
+
+          <div id="pair-offline-panel" class="offline-panel {{if .APIRunning}}hidden{{end}}">
+            <p id="offline-desc" class="offline-desc">
+              API 服務未執行，目前無法產生配對 QR Code。請確認背景服務已啟動且 port {{.Port}} 未被其他程式占用後重試。
+            </p>
+            <button id="btn-refresh" type="button" class="primary-btn">重新整理</button>
+          </div>
+
+          <div class="spec-table" aria-label="主機資訊">
+            <div class="spec-row">
+              <span class="spec-label">主機名稱</span>
+              <span id="info-hostname" class="spec-val">{{if .Hostname}}{{.Hostname}}{{else}}—{{end}}</span>
+            </div>
+            <div class="spec-row">
+              <span class="spec-label">MAC 位址</span>
+              <span id="info-mac" class="spec-val tabular">{{if .MAC}}{{.MAC}}{{else}}尚未偵測{{end}}</span>
+            </div>
+            <div class="spec-row spec-row-key">
+              <span class="spec-label">API Key</span>
+              <div class="key-ctrl">
+                <span id="api-key-display" class="key-val is-masked tabular" data-key="{{.APIKey}}">••••••••</span>
+                <div class="key-actions">
+                  <button id="btn-toggle-key" type="button" class="outline-btn">顯示</button>
+                  <button id="btn-copy-key" type="button" class="outline-btn">複製</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="col-right">
+          <section class="section-phone" aria-label="手機連線">
+            <h2 class="section-title">手機連線</h2>
+
+            <div id="phone-connected" class="phone-row hidden">
+              <div class="phone-state">
+                <span class="status-led led-online" aria-hidden="true"></span>
+                <span class="phone-state-text">已連線</span>
+              </div>
+              <span id="phone-meta" class="phone-meta tabular">—</span>
+            </div>
+
+            <div id="phone-empty" class="phone-row phone-empty">
+              <div class="phone-state">
+                <span class="status-led led-muted" aria-hidden="true"></span>
+                <span class="phone-empty-text">尚未有手機連線</span>
+              </div>
+            </div>
+          </section>
+
+          <section id="diagnostics" class="section-diag" tabindex="-1" aria-label="WOL 檢查">
+            <div class="diag-summary-row">
+              <div class="diag-summary-left">
+                <span id="diag-summary-led" class="status-led led-muted" aria-hidden="true"></span>
+                <h2 id="diag-summary-text" class="diag-summary-text tabular">檢查中…</h2>
+                <span id="diag-feedback" class="diag-feedback tabular hidden" role="status" aria-live="polite"></span>
+              </div>
+
+              <div class="diag-actions">
+                <button id="btn-diag-recheck" type="button" class="outline-btn btn-recheck">重新檢查</button>
+                <button id="btn-diag-fix-all" type="button" class="primary-btn-sm hidden">全部修正</button>
+              </div>
+            </div>
+
+            <div id="diag-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="diag-confirm-msg">
+              <p id="diag-confirm-msg" class="diag-confirm-msg">修改網卡進階屬性會讓網卡中斷連線數秒，確定要繼續嗎？</p>
+              <div class="diag-confirm-actions">
+                <button id="btn-confirm-cancel" type="button" class="outline-btn">取消</button>
+                <button id="btn-confirm-ok" type="button" class="outline-btn outline-btn-accent">繼續修正</button>
+              </div>
+            </div>
+
+            <div id="diag-groups" class="diag-groups">
+              <div class="diag-placeholder">正在檢查 Windows WOL 設定…</div>
+            </div>
+          </section>
         </div>
-        <div class="spec-row">
-          <span class="spec-label">手機 IP</span>
-          <span id="phone-ip" class="spec-val tabular">—</span>
-        </div>
-      </div>
-
-      <div id="phone-empty" class="phone-empty">尚未有手機連線</div>
-    </section>
-
-    <section id="diagnostics" class="section-diag" aria-label="WOL 檢查">
-      <div class="diag-header">
-        <div class="diag-heading">
-          <h2 class="section-title diag-title-heading">WOL 檢查</h2>
-          <span id="diag-summary" class="diag-summary tabular">檢查中…</span>
-        </div>
-        <div class="diag-actions">
-          <button id="btn-diag-recheck" type="button" class="outline-btn">重新檢查</button>
-          <button id="btn-diag-fix-all" type="button" class="outline-btn outline-btn-accent hidden">全部修正</button>
-        </div>
-      </div>
-
-      <div id="diag-adapter" class="diag-adapter hidden"></div>
-      <div id="diag-feedback" class="diag-feedback hidden" role="status" aria-live="polite"></div>
-
-      <div id="diag-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="diag-confirm-msg">
-        <p id="diag-confirm-msg" class="diag-confirm-msg">修改網卡進階屬性會讓網卡中斷連線數秒，確定要繼續嗎？</p>
-        <div class="diag-confirm-actions">
-          <button id="btn-confirm-cancel" type="button" class="outline-btn">取消</button>
-          <button id="btn-confirm-ok" type="button" class="outline-btn outline-btn-accent">繼續修正</button>
-        </div>
-      </div>
-
-      <div id="diag-list" class="diag-list">
-        <div class="diag-placeholder">正在檢查 Windows WOL 設定…</div>
-      </div>
-    </section>
+      </main>
+    </div>
 
     <footer class="footer-note">
-      <span>此頁面僅限本機開啟。關閉頁面不影響手機開關機與監控。</span>
-      <span class="footer-version tabular">v{{.Version}}</span>
+      <p class="footer-text">此頁面僅限本機開啟。關閉頁面不影響手機開關機與監控。</p>
     </footer>
-  </main>
+  </div>
 
   <script src="/pair.js"></script>
 </body>

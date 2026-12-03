@@ -10,7 +10,7 @@
   --on-primary-white: #FFFFFF;
   --led-online: #2E9E4F;
   --led-offline: #C62828;
-  --led-muted: #9A9484;
+  --led-muted: #666560;
 }
 
 * {
@@ -35,58 +35,54 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-.page {
+/* ==================== 整體框架（1280x800 免捲動） ==================== */
+.shell {
+  min-height: 100vh;
   width: 100%;
-  max-width: 704px;
-  padding: 28px 32px 24px 32px;
+  padding: 20px 36px 20px 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
 }
 
-/* ==================== 首次安裝頂部提醒列 ==================== */
-.first-banner {
-  margin-bottom: 18px;
-  padding: 10px 14px;
-  border: 1px solid var(--primary);
-  border-radius: 8px;
+.shell-main {
+  width: 100%;
+  max-width: 1208px;
+  margin: 0 auto;
+  flex: 1;
   display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* ==================== 全寬頁首 ==================== */
+.header {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.first-banner-text {
-  color: var(--primary);
-  font-weight: 700;
-}
-
-.first-banner-link {
-  color: var(--primary);
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.first-banner-link:hover {
-  text-decoration: underline;
-}
-
-/* ==================== 頂部品牌與狀態列 ==================== */
-.header {
-  padding-bottom: 16px;
+  gap: 12px 24px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--hairline);
+}
+
+.header-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
 }
 
 .brand-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .brand-icon {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   color: var(--primary);
   flex-shrink: 0;
   display: block;
@@ -94,15 +90,14 @@ html, body {
 
 .brand-title {
   margin: 0;
-  font-size: 34px;
-  line-height: 38px;
+  font-size: 24px;
+  line-height: 30px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.25px;
   color: var(--ink);
 }
 
 .status-row {
-  margin-top: 10px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -128,54 +123,80 @@ html, body {
 }
 
 .status-text {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
   font-size: 14px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--ink);
 }
 
 .status-text.is-error {
-  color: var(--primary);
+  font-size: 20px;
+  line-height: 26px;
   font-weight: 700;
+  color: var(--primary);
 }
 
-/* ==================== 配對區塊 ==================== */
-.section-pair {
-  padding-top: 18px;
+.header-version {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink-variant);
+  flex-shrink: 0;
+}
+
+/* ==================== 兩欄主體（左 ~40% / 右 ~60%） ==================== */
+.columns {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(320px, 40%) minmax(0, 60%);
+  align-items: start;
+}
+
+.col-pair {
+  padding-right: 28px;
+  border-right: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.col-right {
+  padding-left: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .section-title {
-  margin: 0 0 12px 0;
-  font-size: 15px;
-  line-height: 22px;
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
   font-weight: 700;
   color: var(--ink);
 }
 
-.section-title-lined {
-  margin: 0;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--hairline);
+/* ==================== 左欄：配對 ==================== */
+.qr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .qr-frame {
   position: relative;
-  width: 212px;
-  height: 212px;
+  width: 220px;
+  height: 220px;
   padding: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  background-color: var(--surface);
 }
 
 .qr-corner {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-color: var(--ink);
   border-style: solid;
   border-width: 0;
@@ -211,69 +232,100 @@ html, body {
 }
 
 .qr-img {
-  width: 188px;
-  height: 188px;
+  width: 196px;
+  height: 196px;
   display: block;
   image-rendering: pixelated;
 }
 
 .qr-caption {
-  margin: 12px 0 0 0;
+  margin: 0;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
   color: var(--ink-variant);
 }
 
-/* API 未執行替代版面 */
+/* API 錯誤替代區塊 */
 .offline-panel {
-  padding-bottom: 12px;
+  padding: 4px 0 8px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
 }
 
 .offline-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 21px;
   color: var(--ink-variant);
 }
 
 .primary-btn {
-  margin-top: 16px;
-  min-height: 44px;
-  padding: 10px 28px;
+  min-height: 46px;
+  padding: 0 24px;
   border: 1px solid var(--primary);
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: var(--primary);
   color: var(--on-primary-white);
   font-family: inherit;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 18px;
+  line-height: 24px;
   font-weight: 700;
   cursor: pointer;
   transition: opacity 120ms linear;
 }
 
-.primary-btn:hover {
+.primary-btn:hover:not(:disabled) {
   opacity: 0.92;
 }
 
-.primary-btn:active {
+.primary-btn:active:not(:disabled) {
   opacity: 0.85;
 }
 
-/* ==================== 主機資訊細線規格表 ==================== */
+.primary-btn-sm {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background-color: var(--primary);
+  color: var(--on-primary-white);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 120ms linear;
+}
+
+.primary-btn-sm:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.primary-btn-sm:active:not(:disabled) {
+  opacity: 0.85;
+}
+
+.primary-btn-sm:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 主機資訊細線表 */
 .spec-table {
-  margin-top: 18px;
   border-top: 1px solid var(--hairline);
   border-bottom: 1px solid var(--hairline);
 }
 
 .spec-row {
-  min-height: 44px;
-  padding: 9px 0;
+  min-height: 42px;
+  padding: 8px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -282,29 +334,31 @@ html, body {
 }
 
 .spec-label {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 400;
   color: var(--ink-variant);
   flex-shrink: 0;
 }
 
 .spec-val {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--ink);
   text-align: right;
+  min-width: 0;
+  word-break: break-all;
 }
 
-/* API Key 列 */
 .key-ctrl {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .key-val {
@@ -328,20 +382,20 @@ html, body {
 .key-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .outline-btn {
-  height: 32px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: 10px;
   background-color: transparent;
   color: var(--ink);
   font-family: inherit;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -363,8 +417,8 @@ html, body {
 
 .outline-btn-accent {
   border-color: var(--primary);
-  color: var(--primary);
-  font-weight: 600;
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .outline-btn-accent:hover:not(:disabled) {
@@ -375,57 +429,98 @@ html, body {
   background-color: rgba(226, 84, 27, 0.14);
 }
 
-/* ==================== 手機連線區塊 ==================== */
+/* ==================== 右欄上方：手機連線 ==================== */
 .section-phone {
-  margin-top: 20px;
-}
-
-.phone-table {
-  border-bottom: 1px solid var(--hairline);
-}
-
-.phone-empty {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--ink-variant);
-}
-
-/* ==================== WOL 檢查區塊 ==================== */
-.section-diag {
-  margin-top: 24px;
-}
-
-.diag-header {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--hairline);
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.phone-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 6px 16px;
 }
 
-.diag-heading {
+.phone-state {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.diag-title-heading {
-  margin: 0;
+.phone-state-text {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
-.diag-summary {
-  font-size: 12px;
-  line-height: 18px;
+.phone-empty-text {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
   color: var(--ink-variant);
-  font-weight: 500;
 }
 
-.diag-summary.has-fail {
+.phone-meta {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-variant);
+}
+
+/* ==================== 右欄下方：WOL 檢查 ==================== */
+.section-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  outline: none;
+}
+
+.section-diag:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary);
+  border-radius: 6px;
+}
+
+.diag-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.diag-summary-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diag-summary-text {
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.diag-summary-text.has-fail {
+  color: var(--primary);
+}
+
+.diag-feedback {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--ink-variant);
+}
+
+.diag-feedback.is-error {
   color: var(--primary);
   font-weight: 600;
 }
@@ -437,37 +532,15 @@ html, body {
   flex-shrink: 0;
 }
 
-.diag-adapter {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--ink-variant);
-}
-
-.diag-feedback {
-  padding: 9px 0;
-  border-bottom: 1px solid var(--hairline);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--ink-variant);
-}
-
-.diag-feedback.is-error {
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.diag-feedback.is-ok {
-  color: var(--led-online);
-  font-weight: 600;
+.btn-recheck {
+  min-height: 36px;
+  padding: 0 14px;
 }
 
 .diag-confirm {
-  padding: 12px 14px;
-  margin-top: 10px;
+  padding: 10px 14px;
   border: 1px solid var(--primary);
-  border-radius: 8px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -490,28 +563,31 @@ html, body {
   flex-shrink: 0;
 }
 
-.diag-list {
+/* 檢查分組容器 */
+.diag-groups {
+  border-top: 1px solid var(--hairline);
   border-bottom: 1px solid var(--hairline);
 }
 
 .diag-placeholder {
   padding: 14px 0;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
   color: var(--ink-variant);
 }
 
-.diag-item {
+.diag-group {
   border-bottom: 1px solid var(--hairline);
 }
 
-.diag-item:last-child {
+.diag-group:last-child {
   border-bottom: none;
 }
 
-.diag-row-main {
+/* 收合為單行之群組 */
+.diag-group-collapsed {
   min-height: 44px;
-  padding: 8px 0;
+  padding: 10px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -520,138 +596,234 @@ html, body {
   user-select: none;
 }
 
-.diag-row-main:hover {
+.diag-group-collapsed:hover {
   background-color: rgba(26, 26, 24, 0.025);
 }
 
-.diag-left {
+.diag-group-collapsed-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diag-group-name {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--ink-variant);
+  letter-spacing: 0.2px;
+}
+
+.diag-group-collapsed-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.diag-group-count {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.diag-group-count.has-fail {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* 展開之群組 */
+.diag-group-expanded {
+  padding: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diag-group-header-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.diag-group-header-btn:hover .diag-group-name {
+  color: var(--ink);
+}
+
+.diag-adapter-line {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ink-variant);
+  padding: 0 0 4px 0;
+}
+
+/* 群組內項目列 */
+.diag-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.diag-item-main {
+  min-height: 36px;
+  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.diag-item-main:hover {
+  background-color: rgba(26, 26, 24, 0.025);
+}
+
+.diag-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
 .diag-item-title {
-  font-size: 13px;
-  line-height: 19px;
-  font-weight: 600;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
   color: var(--ink);
 }
 
-.diag-right {
+.diag-item.is-ok-muted .diag-item-title {
+  color: var(--ink-variant);
+  font-weight: 400;
+}
+
+.diag-item-right {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
-.diag-current {
+.diag-item-current {
   font-size: 13px;
   line-height: 18px;
   color: var(--ink-variant);
   text-align: right;
 }
 
-.diag-current.is-fail {
-  color: var(--ink);
-  font-weight: 600;
-}
-
 .diag-fix-btn {
-  height: 28px;
-  padding: 0 10px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 9px;
 }
 
 .diag-chevron {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   color: var(--ink-variant);
   flex-shrink: 0;
   transition: transform 140ms ease;
 }
 
 .diag-item.is-expanded .diag-chevron {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
-.diag-detail {
+.diag-item-detail {
   display: none;
-  padding: 2px 0 12px 20px;
-  font-size: 12px;
-  line-height: 19px;
-  color: var(--ink-variant);
-}
-
-.diag-item.is-expanded .diag-detail {
-  display: block;
-}
-
-.diag-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  margin-bottom: 4px;
-}
-
-.diag-detail-meta strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.diag-detail-text {
-  margin: 0;
-}
-
-/* ==================== 頁尾說明 ==================== */
-.footer-note {
-  margin-top: 16px;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  padding: 2px 0 6px 18px;
   font-size: 12px;
   line-height: 18px;
   color: var(--ink-variant);
 }
 
-.footer-version {
-  flex-shrink: 0;
+.diag-item.is-expanded .diag-item-detail {
+  display: block;
 }
 
-/* ==================== 窄視窗（480x800 等） ==================== */
-@media (max-width: 560px) {
-  .page {
-    padding: 20px 20px 20px 20px;
+.diag-item-detail-rec {
+  margin-left: 10px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* ==================== 頁尾 ==================== */
+.footer-note {
+  width: 100%;
+  max-width: 1208px;
+  margin: 0 auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.footer-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+/* ==================== < 900px 單欄堆疊 ==================== */
+@media (max-width: 899px) {
+  .shell {
+    padding: 18px 20px 20px 20px;
   }
 
-  .brand-title {
-    font-size: 30px;
-    line-height: 36px;
+  .shell-main {
+    gap: 20px;
+  }
+
+  .columns {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+
+  .col-pair {
+    padding-right: 0;
+    border-right: none;
+  }
+
+  .col-right {
+    padding-left: 0;
+    gap: 20px;
+  }
+
+  .status-text.is-error {
+    font-size: 16px;
+    line-height: 22px;
   }
 
   .spec-row-key {
     flex-wrap: wrap;
-    row-gap: 8px;
-  }
-
-  .key-ctrl {
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 8px;
+    row-gap: 6px;
   }
 
   .key-val.is-masked {
     letter-spacing: 3px;
   }
 
-  .diag-row-main {
-    flex-wrap: wrap;
-    row-gap: 6px;
+  .diag-summary-text {
+    font-size: 18px;
+    line-height: 24px;
   }
 
-  .diag-right {
+  .diag-item-main {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .diag-item-right {
     margin-left: auto;
   }
 }

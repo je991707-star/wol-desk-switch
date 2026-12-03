@@ -1,6 +1,10 @@
 (() => {
-  const firstFailBanner = document.getElementById('first-fail-banner');
-  const firstBannerText = document.getElementById('first-banner-text');
+  const DIAG_GROUPS = [
+    { key: 'power', title: 'Windows 電源', ids: ['fast_startup', 'ac_power'] },
+    { key: 'nic', title: '網路卡', ids: ['wake_enabled', 'magic_only', 'wol_magic', 'wol_shutdown', 'eee'] },
+    { key: 'network', title: '網路', ids: ['wired', 'mac_match', 'net_profile', 'firewall'] },
+    { key: 'hardware', title: '硬體', ids: ['bios'] }
+  ];
 
   const statusLed = document.getElementById('status-led');
   const statusLabel = document.getElementById('status-label');
@@ -16,22 +20,19 @@
 
   const phoneConnected = document.getElementById('phone-connected');
   const phoneEmpty = document.getElementById('phone-empty');
-  const phoneLastSeen = document.getElementById('phone-last-seen');
-  const phoneIp = document.getElementById('phone-ip');
+  const phoneMeta = document.getElementById('phone-meta');
 
   const diagSection = document.getElementById('diagnostics');
-  const diagSummary = document.getElementById('diag-summary');
-  const diagAdapter = document.getElementById('diag-adapter');
+  const diagSummaryLed = document.getElementById('diag-summary-led');
+  const diagSummaryText = document.getElementById('diag-summary-text');
   const diagFeedback = document.getElementById('diag-feedback');
   const diagConfirm = document.getElementById('diag-confirm');
   const diagConfirmMsg = document.getElementById('diag-confirm-msg');
   const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
   const btnConfirmOk = document.getElementById('btn-confirm-ok');
-  const diagList = document.getElementById('diag-list');
+  const diagGroupsEl = document.getElementById('diag-groups');
   const btnDiagRecheck = document.getElementById('btn-diag-recheck');
   const btnDiagFixAll = document.getElementById('btn-diag-fix-all');
-
-  const isFirstInstall = new URLSearchParams(window.location.search).get('first') === '1';
 
   let keyVisible = false;
   let copyTimer = null;
@@ -40,7 +41,9 @@
   let currentReport = null;
   let diagBusy = false;
   let pendingFixId = null;
-  const expandedIds = new Set();
+  let feedbackTimer = null;
+  const groupManualState = new Map(); // groupKey -> boolean (manual expand/collapse override)
+  const expandedItemIds = new Set(['bios']);
 
   function renderApiKey() {
     const rawKey = apiKeyDisplay.dataset.key || '';
@@ -79,18 +82,11 @@
   function setStatusContent(isRunning, port, errText) {
     statusLed.className = `status-led ${isRunning ? 'led-online' : 'led-offline'}`;
     statusLabel.className = isRunning ? 'status-text' : 'status-text is-error';
-    statusLabel.replaceChildren();
-
-    const s1 = document.createElement('span');
-    s1.textContent = '狀態';
-    const s2 = document.createElement('span');
-    s2.textContent = isRunning ? '執行中' : '錯誤';
-    const s3 = document.createElement('span');
-    s3.textContent = isRunning ? `port ${port}` : (errText || `port ${port} 無法啟動`);
-
-    statusLabel.appendChild(s1);
-    statusLabel.appendChild(s2);
-    statusLabel.appendChild(s3);
+    if (isRunning) {
+      statusLabel.textContent = `執行中　port ${port}`;
+    } else {
+      statusLabel.textContent = `錯誤　${errText || `port ${port} 無法啟動`}`;
+    }
   }
 
   function applyPairingStatus(status) {
@@ -117,8 +113,9 @@
     if (status && status.lastPhoneSeen) {
       phoneConnected.classList.remove('hidden');
       phoneEmpty.classList.add('hidden');
-      phoneLastSeen.textContent = formatRelativeTime(status.lastPhoneSeen);
-      phoneIp.textContent = status.lastPhoneIp || '—';
+      const relTime = formatRelativeTime(status.lastPhoneSeen);
+      const ip = status.lastPhoneIp || '—';
+      phoneMeta.textContent = `${relTime}　${ip}`;
     } else {
       phoneConnected.classList.add('hidden');
       phoneEmpty.classList.remove('hidden');
@@ -144,7 +141,7 @@
     }
   }
 
-  /* ==================== WOL 檢查 ==================== */
+  /* ==================== WOL 檢查分組與渲染 ==================== */
 
   function ledClassForStatus(status) {
     if (status === 'ok') return 'led-online';
@@ -152,14 +149,41 @@
     return 'led-muted';
   }
 
-  function setDiagFeedback(text, kind) {
+  function createRightChevronSvg() {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'diag-chevron');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.75');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '9 18 15 12 9 6');
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  function showSummaryFeedback(text, kind, autoClearMs) {
+    if (feedbackTimer !== null) {
+      clearTimeout(feedbackTimer);
+      feedbackTimer = null;
+    }
     if (!text) {
       diagFeedback.textContent = '';
-      diagFeedback.className = 'diag-feedback hidden';
+      diagFeedback.className = 'diag-feedback tabular hidden';
       return;
     }
-    diagFeedback.textContent = text;
-    diagFeedback.className = 'diag-feedback' + (kind ? ` is-${kind}` : '');
+    diagFeedback.textContent = `・${text}`;
+    diagFeedback.className = 'diag-feedback tabular' + (kind === 'error' ? ' is-error' : '');
+    if (autoClearMs > 0) {
+      feedbackTimer = setTimeout(() => {
+        diagFeedback.textContent = '';
+        diagFeedback.className = 'diag-feedback tabular hidden';
+        feedbackTimer = null;
+      }, autoClearMs);
+    }
   }
 
   function hideConfirm() {
@@ -171,73 +195,182 @@
     diagBusy = busy;
     btnDiagRecheck.disabled = busy;
     btnDiagFixAll.disabled = busy;
-    const fixBtns = diagList.querySelectorAll('.diag-fix-btn');
+    const fixBtns = diagGroupsEl.querySelectorAll('.diag-fix-btn');
     for (const btn of fixBtns) {
       btn.disabled = busy;
     }
   }
 
-  function createChevronSvg() {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'diag-chevron');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.5');
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', 'M4 6l4 4 4-4');
-    svg.appendChild(path);
-    return svg;
+  function buildGroups(items) {
+    const byId = new Map();
+    for (const it of items) {
+      byId.set(it.id, it);
+    }
+    const usedIds = new Set();
+    const groups = [];
+
+    for (const def of DIAG_GROUPS) {
+      const groupItems = [];
+      for (const id of def.ids) {
+        if (byId.has(id)) {
+          groupItems.push(byId.get(id));
+          usedIds.add(id);
+        }
+      }
+      if (groupItems.length > 0) {
+        groups.push({ key: def.key, title: def.title, items: groupItems });
+      }
+    }
+
+    const extra = items.filter((it) => !usedIds.has(it.id));
+    if (extra.length > 0) {
+      groups.push({ key: 'other', title: '其他', items: extra });
+    }
+    return groups;
   }
 
-  function updateFirstBanner(report) {
-    if (!isFirstInstall || !report || !report.supported || !report.failCount) {
-      firstFailBanner.classList.add('hidden');
-      return;
+  function isGroupExpanded(group) {
+    if (groupManualState.has(group.key)) {
+      return groupManualState.get(group.key);
     }
-    firstBannerText.textContent = `有 ${report.failCount} 項設定可能讓 WOL 無法運作`;
-    firstFailBanner.classList.remove('hidden');
+    return group.items.some((it) => it.status !== 'ok');
+  }
+
+  function groupSummaryMeta(group) {
+    const fails = group.items.filter((it) => it.status === 'fail').length;
+    const nonOk = group.items.filter((it) => it.status !== 'ok').length;
+    if (fails > 0) {
+      return { led: 'led-offline', text: `${fails} 項需要修正`, hasFail: true };
+    }
+    if (nonOk > 0) {
+      return { led: 'led-muted', text: `${nonOk} 項需手動確認`, hasFail: false };
+    }
+    return { led: 'led-online', text: `${group.items.length} 項通過`, hasFail: false };
+  }
+
+  function createItemElement(item, muteOk) {
+    const isExpanded = expandedItemIds.has(item.id);
+    const wrap = document.createElement('div');
+    wrap.className =
+      'diag-item' +
+      (isExpanded ? ' is-expanded' : '') +
+      (muteOk && item.status === 'ok' ? ' is-ok-muted' : '');
+    wrap.dataset.id = item.id;
+
+    const main = document.createElement('div');
+    main.className = 'diag-item-main';
+    main.setAttribute('role', 'button');
+    main.setAttribute('tabindex', '0');
+    main.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+
+    const left = document.createElement('div');
+    left.className = 'diag-item-left';
+
+    const led = document.createElement('span');
+    led.className = `status-led ${ledClassForStatus(item.status)}`;
+    led.setAttribute('aria-hidden', 'true');
+
+    const title = document.createElement('span');
+    title.className = 'diag-item-title';
+    title.textContent = item.title;
+
+    left.appendChild(led);
+    left.appendChild(title);
+
+    const right = document.createElement('div');
+    right.className = 'diag-item-right';
+
+    const cur = document.createElement('span');
+    cur.className = 'diag-item-current tabular';
+    cur.textContent = item.current || '—';
+    right.appendChild(cur);
+
+    if (item.status === 'fail' && item.fixable) {
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'outline-btn outline-btn-accent diag-fix-btn';
+      fixBtn.textContent = '修正';
+      fixBtn.disabled = diagBusy;
+      fixBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        requestFix(item.id, Boolean(item.disruptive));
+      });
+      right.appendChild(fixBtn);
+    }
+
+    right.appendChild(createRightChevronSvg());
+
+    main.appendChild(left);
+    main.appendChild(right);
+
+    const toggleItem = () => {
+      const nowExpanded = wrap.classList.toggle('is-expanded');
+      if (nowExpanded) {
+        expandedItemIds.add(item.id);
+      } else {
+        expandedItemIds.delete(item.id);
+      }
+      main.setAttribute('aria-expanded', nowExpanded ? 'true' : 'false');
+    };
+
+    main.addEventListener('click', toggleItem);
+    main.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        toggleItem();
+      }
+    });
+
+    const detail = document.createElement('div');
+    detail.className = 'diag-item-detail';
+    detail.append(item.detail || '');
+    if (item.recommended && item.id !== 'bios') {
+      const rec = document.createElement('span');
+      rec.className = 'diag-item-detail-rec tabular';
+      rec.textContent = `建議：${item.recommended}`;
+      detail.appendChild(rec);
+    }
+
+    wrap.appendChild(main);
+    wrap.appendChild(detail);
+    return wrap;
   }
 
   function renderDiagnostics(report) {
     currentReport = report;
     hideConfirm();
-    updateFirstBanner(report);
 
     if (!report || !report.supported) {
-      diagSummary.textContent = '不支援';
-      diagSummary.className = 'diag-summary';
-      diagAdapter.classList.add('hidden');
+      diagSummaryLed.className = 'status-led led-muted';
+      diagSummaryText.textContent = '不支援';
+      diagSummaryText.className = 'diag-summary-text tabular';
       btnDiagFixAll.classList.add('hidden');
-      diagList.replaceChildren();
+      diagGroupsEl.replaceChildren();
       const ph = document.createElement('div');
       ph.className = 'diag-placeholder';
       ph.textContent = (report && report.message) || '此平台不支援 Windows WOL 檢查。';
-      diagList.appendChild(ph);
+      diagGroupsEl.appendChild(ph);
       return;
     }
 
     const items = Array.isArray(report.items) ? report.items : [];
-    const failCount = Number(report.failCount || 0);
+    const okCount = items.filter((it) => it.status === 'ok').length;
+    const failCount = items.filter((it) => it.status === 'fail').length;
+    const manualCount = items.filter((it) => it.status !== 'ok' && it.status !== 'fail').length;
     const fixableFails = items.filter((it) => it.status === 'fail' && it.fixable);
 
     if (failCount > 0) {
-      diagSummary.textContent = `${failCount} 項需要調整`;
-      diagSummary.className = 'diag-summary tabular has-fail';
+      diagSummaryLed.className = 'status-led led-offline';
+      diagSummaryText.textContent = `${failCount} 項需要修正`;
+      diagSummaryText.className = 'diag-summary-text tabular has-fail';
+    } else if (manualCount > 0) {
+      diagSummaryLed.className = 'status-led led-online';
+      diagSummaryText.textContent = `${okCount} 項通過　${manualCount} 項需手動確認`;
+      diagSummaryText.className = 'diag-summary-text tabular';
     } else {
-      diagSummary.textContent = '檢查通過';
-      diagSummary.className = 'diag-summary tabular';
-    }
-
-    if (report.adapterName) {
-      const macPart = report.adapterMac ? `（${report.adapterMac}）` : '';
-      diagAdapter.textContent = `檢查網卡：${report.adapterName}${macPart}`;
-      diagAdapter.classList.remove('hidden');
-    } else {
-      diagAdapter.classList.add('hidden');
+      diagSummaryLed.className = 'status-led led-online';
+      diagSummaryText.textContent = `${okCount} 項通過`;
+      diagSummaryText.className = 'diag-summary-text tabular';
     }
 
     if (fixableFails.length > 0) {
@@ -246,115 +379,120 @@
       btnDiagFixAll.classList.add('hidden');
     }
 
-    diagList.replaceChildren();
-    for (const item of items) {
-      const row = document.createElement('div');
-      row.className = 'diag-item' + (expandedIds.has(item.id) ? ' is-expanded' : '');
-      row.dataset.id = item.id;
+    const groups = buildGroups(items);
+    diagGroupsEl.replaceChildren();
 
-      const main = document.createElement('div');
-      main.className = 'diag-row-main';
-      main.setAttribute('role', 'button');
-      main.setAttribute('tabindex', '0');
-      main.setAttribute('aria-expanded', expandedIds.has(item.id) ? 'true' : 'false');
+    for (const group of groups) {
+      const groupEl = document.createElement('div');
+      groupEl.className = 'diag-group';
+      groupEl.dataset.group = group.key;
 
-      const left = document.createElement('div');
-      left.className = 'diag-left';
+      const expanded = isGroupExpanded(group);
+      const isAutoMixed = !groupManualState.has(group.key) && group.items.some((it) => it.status !== 'ok');
 
-      const led = document.createElement('span');
-      led.className = `status-led ${ledClassForStatus(item.status)}`;
-      led.setAttribute('aria-hidden', 'true');
+      if (!expanded) {
+        const meta = groupSummaryMeta(group);
+        const row = document.createElement('div');
+        row.className = 'diag-group-collapsed';
+        row.setAttribute('role', 'button');
+        row.setAttribute('tabindex', '0');
+        row.setAttribute('aria-expanded', 'false');
 
-      const title = document.createElement('span');
-      title.className = 'diag-item-title';
-      title.textContent = item.title;
+        const left = document.createElement('div');
+        left.className = 'diag-group-collapsed-left';
+        const led = document.createElement('span');
+        led.className = `status-led ${meta.led}`;
+        led.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.className = 'diag-group-name';
+        name.textContent = group.title;
+        left.appendChild(led);
+        left.appendChild(name);
 
-      left.appendChild(led);
-      left.appendChild(title);
+        const right = document.createElement('div');
+        right.className = 'diag-group-collapsed-right';
+        const cnt = document.createElement('span');
+        cnt.className = 'diag-group-count tabular' + (meta.hasFail ? ' has-fail' : '');
+        cnt.textContent = meta.text;
+        right.appendChild(cnt);
+        right.appendChild(createRightChevronSvg());
 
-      const right = document.createElement('div');
-      right.className = 'diag-right';
+        row.appendChild(left);
+        row.appendChild(right);
 
-      const cur = document.createElement('span');
-      cur.className = 'diag-current tabular' + (item.status === 'fail' ? ' is-fail' : '');
-      cur.textContent = item.current || '—';
-      right.appendChild(cur);
-
-      if (item.status === 'fail' && item.fixable) {
-        const fixBtn = document.createElement('button');
-        fixBtn.type = 'button';
-        fixBtn.className = 'outline-btn outline-btn-accent diag-fix-btn';
-        fixBtn.textContent = '修正';
-        fixBtn.disabled = diagBusy;
-        fixBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          requestFix(item.id, Boolean(item.disruptive));
+        const openGroup = () => {
+          groupManualState.set(group.key, true);
+          renderDiagnostics(currentReport);
+        };
+        row.addEventListener('click', openGroup);
+        row.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            openGroup();
+          }
         });
-        right.appendChild(fixBtn);
+
+        groupEl.appendChild(row);
+      } else {
+        const body = document.createElement('div');
+        body.className = 'diag-group-expanded';
+
+        const headerBtn = document.createElement('button');
+        headerBtn.type = 'button';
+        headerBtn.className = 'diag-group-header-btn';
+        headerBtn.setAttribute('aria-expanded', 'true');
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'diag-group-name';
+        nameSpan.textContent = group.title;
+        headerBtn.appendChild(nameSpan);
+        headerBtn.addEventListener('click', () => {
+          groupManualState.set(group.key, false);
+          renderDiagnostics(currentReport);
+        });
+        body.appendChild(headerBtn);
+
+        if (group.key === 'nic' && report.adapterName) {
+          const adapterEl = document.createElement('div');
+          adapterEl.className = 'diag-adapter-line tabular';
+          const macPart = report.adapterMac ? `（${report.adapterMac}）` : '';
+          adapterEl.textContent = `檢查網卡：${report.adapterName}${macPart}`;
+          body.appendChild(adapterEl);
+        }
+
+        // When a group has failures/warnings, show non-ok items first;
+        // in auto-expanded multi-item groups (e.g. 網路卡), highlight non-ok items and mute ok items.
+        const hasNonOk = group.items.some((it) => it.status !== 'ok');
+        const ordered = hasNonOk
+          ? [
+              ...group.items.filter((it) => it.status === 'fail'),
+              ...group.items.filter((it) => it.status !== 'fail' && it.status !== 'ok'),
+              ...group.items.filter((it) => it.status === 'ok')
+            ]
+          : group.items;
+
+        for (const item of ordered) {
+          // For auto-expanded NIC group with failures, only highlight non-ok items (user can still re-toggle to inspect all)
+          if (isAutoMixed && group.key === 'nic' && item.status === 'ok') {
+            continue;
+          }
+          body.appendChild(createItemElement(item, hasNonOk));
+        }
+
+        groupEl.appendChild(body);
       }
 
-      right.appendChild(createChevronSvg());
-
-      main.appendChild(left);
-      main.appendChild(right);
-
-      const toggleRow = () => {
-        const nowExpanded = row.classList.toggle('is-expanded');
-        if (nowExpanded) {
-          expandedIds.add(item.id);
-        } else {
-          expandedIds.delete(item.id);
-        }
-        main.setAttribute('aria-expanded', nowExpanded ? 'true' : 'false');
-      };
-
-      main.addEventListener('click', toggleRow);
-      main.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          toggleRow();
-        }
-      });
-
-      const detail = document.createElement('div');
-      detail.className = 'diag-detail';
-
-      const meta = document.createElement('div');
-      meta.className = 'diag-detail-meta tabular';
-
-      const curSpan = document.createElement('span');
-      curSpan.append('目前：');
-      const curStrong = document.createElement('strong');
-      curStrong.textContent = item.current || '—';
-      curSpan.appendChild(curStrong);
-
-      const recSpan = document.createElement('span');
-      recSpan.append('建議：');
-      const recStrong = document.createElement('strong');
-      recStrong.textContent = item.recommended || '—';
-      recSpan.appendChild(recStrong);
-
-      meta.appendChild(curSpan);
-      meta.appendChild(recSpan);
-
-      const desc = document.createElement('p');
-      desc.className = 'diag-detail-text';
-      desc.textContent = item.detail || '';
-
-      detail.appendChild(meta);
-      detail.appendChild(desc);
-
-      row.appendChild(main);
-      row.appendChild(detail);
-      diagList.appendChild(row);
+      diagGroupsEl.appendChild(groupEl);
     }
   }
 
-  async function fetchDiagnostics(showLoadingText) {
+  async function fetchDiagnostics(resetManualState) {
     if (diagBusy) return;
     setDiagControlsBusy(true);
-    if (showLoadingText) {
-      setDiagFeedback('正在重新檢查…', '');
+    if (resetManualState) {
+      groupManualState.clear();
+      expandedItemIds.clear();
+      expandedItemIds.add('bios');
+      showSummaryFeedback('檢查中…', '', 0);
     }
     try {
       const res = await fetch('/diagnostics', { cache: 'no-store' });
@@ -363,11 +501,14 @@
       }
       const rep = await res.json();
       renderDiagnostics(rep);
-      setDiagFeedback('', '');
+      if (resetManualState) {
+        showSummaryFeedback('', '', 0);
+      }
     } catch (err) {
-      diagSummary.textContent = '檢查失敗';
-      diagSummary.className = 'diag-summary has-fail';
-      setDiagFeedback(`無法取得 WOL 檢查結果：${err.message || err}`, 'error');
+      diagSummaryLed.className = 'status-led led-offline';
+      diagSummaryText.textContent = '檢查失敗';
+      diagSummaryText.className = 'diag-summary-text tabular has-fail';
+      showSummaryFeedback(`無法取得檢查結果（${err.message || err}）`, 'error', 5000);
     } finally {
       setDiagControlsBusy(false);
     }
@@ -391,9 +532,10 @@
   }
 
   async function executeFix(id) {
+    const prevFailCount = currentReport ? Number(currentReport.failCount || 0) : 0;
     hideConfirm();
     setDiagControlsBusy(true);
-    setDiagFeedback('正在要求系統管理員權限並執行修正…', '');
+    showSummaryFeedback('修正中…', '', 0);
     try {
       const res = await fetch('/diagnostics/fix', {
         method: 'POST',
@@ -402,21 +544,36 @@
       });
       const data = await res.json().catch(() => ({}));
       if (data.status === 'cancelled') {
-        setDiagFeedback(data.message || '已取消', '');
+        showSummaryFeedback(data.message || '已取消', '', 5000);
         return;
       }
       if (data.report) {
+        groupManualState.clear();
+        expandedItemIds.clear();
+        expandedItemIds.add('bios');
         renderDiagnostics(data.report);
       }
       if (!res.ok || data.status === 'error') {
-        setDiagFeedback(data.message || `修正失敗（HTTP ${res.status}）`, 'error');
+        showSummaryFeedback(data.message || `修正失敗（HTTP ${res.status}）`, 'error', 5000);
         return;
       }
-      setDiagFeedback(data.message || '修正完成', 'ok');
+      const nextFailCount = data.report ? Number(data.report.failCount || 0) : 0;
+      const fixedDelta = prevFailCount - nextFailCount;
+      const msg = fixedDelta > 0 ? `已修正 ${fixedDelta} 項` : '已修正';
+      showSummaryFeedback(msg, '', 5000);
     } catch (err) {
-      setDiagFeedback(`修正請求失敗：${err.message || err}`, 'error');
+      showSummaryFeedback(`修正失敗（${err.message || err}）`, 'error', 5000);
     } finally {
       setDiagControlsBusy(false);
+    }
+  }
+
+  function focusDiagnosticsIfHashed() {
+    if (window.location.hash === '#diagnostics' && diagSection) {
+      diagSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      try {
+        diagSection.focus({ preventScroll: true });
+      } catch (_) {}
     }
   }
 
@@ -430,7 +587,7 @@
 
   btnConfirmCancel.addEventListener('click', () => {
     hideConfirm();
-    setDiagFeedback('已取消', '');
+    showSummaryFeedback('已取消', '', 5000);
   });
 
   btnConfirmOk.addEventListener('click', () => {
@@ -438,6 +595,8 @@
       executeFix(pendingFixId);
     }
   });
+
+  window.addEventListener('hashchange', focusDiagnosticsIfHashed);
 
   /* ==================== API Key 與重整 ==================== */
 
@@ -502,14 +661,13 @@
 
   window.applyPairingStatus = applyPairingStatus;
   window.renderDiagnosticsReport = renderDiagnostics;
+  window.showDiagnosticsFeedback = showSummaryFeedback;
 
   renderApiKey();
   pollStatus();
   setInterval(pollStatus, 2000);
 
   fetchDiagnostics(false).then(() => {
-    if (window.location.hash === '#diagnostics' && diagSection) {
-      diagSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    focusDiagnosticsIfHashed();
   });
 })();
