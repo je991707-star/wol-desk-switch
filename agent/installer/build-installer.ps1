@@ -49,12 +49,14 @@ function Resolve-AppVersion {
 
     Push-Location $RepoDir
     try {
-        $tag = (& git describe --tags --exact-match 2>$null | Select-Object -First 1)
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
-            $tag = (& git describe --tags --abbrev=0 2>$null | Select-Object -First 1)
+        $tagLines = @(& git describe --tags --exact-match 2>$null)
+        $tagExit = $LASTEXITCODE
+        if ($tagExit -ne 0 -or $tagLines.Count -eq 0 -or [string]::IsNullOrWhiteSpace($tagLines[0])) {
+            $tagLines = @(& git describe --tags --abbrev=0 2>$null)
+            $tagExit = $LASTEXITCODE
         }
-        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($tag)) {
-            return $tag.Trim().TrimStart('v', 'V')
+        if ($tagExit -eq 0 -and $tagLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($tagLines[0])) {
+            return $tagLines[0].Trim().TrimStart('v', 'V')
         }
     } catch {
         # Fallback to dev version if git tag is unavailable
