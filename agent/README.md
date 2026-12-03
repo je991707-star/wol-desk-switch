@@ -95,13 +95,15 @@ $env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
 - `wolagent.exe --init-config`（需系統管理員）：建立／保留 `C:\ProgramData\WolAgent\config.json`，並遷移與清理舊版 `appsettings.json`。
 - `wolagent.exe --cleanup-legacy [installDir]`（需系統管理員）：移除舊版 `.NET` 服務、舊行程、舊自動啟動項與舊執行檔（保留 `appsettings.json` 待 `--init-config` 遷移）。
 - `wolagent.exe --firewall add|remove [exePath]`（需系統管理員）：建立或移除兩條僅限私人網路之防火牆規則（固定名稱，不重複建立）。
+- `wolagent.exe --fix <id|all>`（需系統管理員）：修正指定的 Windows WOL 或連線設定（`fast_startup`、`wake_enabled`、`magic_only`、`wol_magic`、`wol_shutdown`、`eee`、`net_profile`、`firewall` 或 `all`），修改網卡進階屬性後自動重啟網卡一次以生效。
 - `wolagent.exe --quit`：透過本機 `POST http://127.0.0.1:47802/quit` 通知執行中的程式正常結束，10 秒內未結束則強制終止。
 - `wolagent.exe --version`：印出目前版本號。
 
 ### 系統匣操作與日誌位置
-- **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列。
+- **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列；啟動時執行單次 WOL 診斷，若有失敗項目則於 Tooltip 附加 `（N 項設定需要檢查）`（不定期輪詢 WMI）。
 - **系統匣右鍵選單**：
   - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（DeskPulse 離線配對頁，含 QR Code、API Key 遮蔽／顯示／複製、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
+  - **WOL 檢查**：開啟本機 `http://127.0.0.1:47802/pair#diagnostics`，顯示 12 項 Windows WOL 與手機連線設定唯讀檢查結果，並對可修正項目提供一鍵提權（UAC）修正與網卡中斷確認提示。
   - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\WolAgent\logs\`（以 lumberjack 自動輪替，保留 7 天）。
   - **開機時自動啟動**：切換 `HKCU\...\Explorer\StartupApproved\Run`（與工作管理員「啟動應用程式」同步）。
   - **結束**：跳出確認對話框後先優雅關閉 HTTP server 再退出。
@@ -118,6 +120,7 @@ $env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
 | 關機／取消關機 | `internal/power/power_darwin.go` | `internal/power/power_linux.go` |
 | 開機自動啟動 | `internal/autostart/autostart_darwin.go`（`~/Library/LaunchAgents/`） | `internal/autostart/autostart_linux.go`（`~/.config/autostart/*.desktop`） |
 | 系統維護子指令 | `internal/admin/admin_other.go`（拆 `admin_darwin.go`） | `internal/admin/admin_other.go`（拆 `admin_linux.go`） |
+| WOL 設定檢查 | `internal/diagnostics/diagnostics_other.go`（目前回傳不支援） | `internal/diagnostics/diagnostics_other.go`（可依 `ethtool` 擴充） |
 | GPU 指標（選用） | `internal/metrics/gpu_other.go`（可拆 `gpu_darwin.go`） | `internal/metrics/gpu_other.go`（可拆 `gpu_linux.go`，支援 NVML / sysfs） |
 | 系統確認對話框 | `internal/tray/dialog_other.go`（拆 `dialog_darwin.go`） | `internal/tray/dialog_other.go`（拆 `dialog_linux.go`） |
 | 安裝封裝 | `installer/darwin/` | `installer/linux/` |

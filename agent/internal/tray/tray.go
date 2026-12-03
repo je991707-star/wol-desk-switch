@@ -18,6 +18,7 @@ const themePollInterval = 10 * time.Second
 type Options struct {
 	Port         int
 	PairURL      string
+	DiagURL      string
 	LogDir       string
 	InitialError string
 	OnShutdown   func()
@@ -25,13 +26,14 @@ type Options struct {
 }
 
 var (
-	stateMu      sync.Mutex
-	trayReady    bool
-	trayPort     int
-	trayErrText  string
-	trayIsLight  bool
-	themeStopCh  chan struct{}
-	themeStopOne sync.Once
+	stateMu       sync.Mutex
+	trayReady     bool
+	trayPort      int
+	trayErrText   string
+	trayWarnCount int
+	trayIsLight   bool
+	themeStopCh   chan struct{}
+	themeStopOne  sync.Once
 )
 
 func selectIcon(lightTaskbar bool, isErr bool) []byte {
@@ -55,6 +57,8 @@ func applyIconAndTooltipLocked() {
 	systray.SetIcon(selectIcon(trayIsLight, isErr))
 	if isErr {
 		systray.SetTooltip(fmt.Sprintf("WolAgent：錯誤（%s）", trayErrText))
+	} else if trayWarnCount > 0 {
+		systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）（%d 項設定需要檢查）", trayPort, trayWarnCount))
 	} else {
 		systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）", trayPort))
 	}
@@ -103,7 +107,13 @@ func Run(opts Options) {
 			}
 		}()
 
+		diagURL := opts.DiagURL
+		if diagURL == "" && opts.PairURL != "" {
+			diagURL = opts.PairURL + "#diagnostics"
+		}
+
 		mPair := systray.AddMenuItem("顯示配對 QR Code", "在瀏覽器開啟本機配對頁面")
+		mDiag := systray.AddMenuItem("WOL 檢查", "檢查 Windows WOL 與手機連線設定")
 		mLogs := systray.AddMenuItem("開啟日誌資料夾", "開啟 WolAgent 日誌目錄")
 		mAuto := systray.AddMenuItemCheckbox("開機時自動啟動", "登入時自動啟動 WolAgent", false)
 
@@ -129,6 +139,11 @@ func Run(opts Options) {
 				case <-mPair.ClickedCh:
 					if err := OpenURL(opts.PairURL); err != nil {
 						logger.Warn("open pairing url failed", "err", err)
+					}
+
+				case <-mDiag.ClickedCh:
+					if err := OpenURL(diagURL); err != nil {
+						logger.Warn("open diagnostics url failed", "err", err)
 					}
 
 				case <-mLogs.ClickedCh:
@@ -181,6 +196,17 @@ func Run(opts Options) {
 func SetErrorState(reason string) {
 	stateMu.Lock()
 	trayErrText = reason
+	applyIconAndTooltipLocked()
+	stateMu.Unlock()
+}
+
+// SetWarningCount updates the tooltip suffix showing how many WOL settings need attention.
+func SetWarningCount(count int) {
+	if count < 0 {
+		count = 0
+	}
+	stateMu.Lock()
+	trayWarnCount = count
 	applyIconAndTooltipLocked()
 	stateMu.Unlock()
 }

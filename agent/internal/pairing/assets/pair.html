@@ -8,6 +8,11 @@
 </head>
 <body>
   <main class="page">
+    <div id="first-fail-banner" class="first-banner hidden" role="alert">
+      <span id="first-banner-text" class="first-banner-text"></span>
+      <a href="#diagnostics" class="first-banner-link">前往檢查</a>
+    </div>
+
     <header class="header">
       <div class="brand-row">
         <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -91,6 +96,34 @@
       </div>
 
       <div id="phone-empty" class="phone-empty">尚未有手機連線</div>
+    </section>
+
+    <section id="diagnostics" class="section-diag" aria-label="WOL 檢查">
+      <div class="diag-header">
+        <div class="diag-heading">
+          <h2 class="section-title diag-title-heading">WOL 檢查</h2>
+          <span id="diag-summary" class="diag-summary tabular">檢查中…</span>
+        </div>
+        <div class="diag-actions">
+          <button id="btn-diag-recheck" type="button" class="outline-btn">重新檢查</button>
+          <button id="btn-diag-fix-all" type="button" class="outline-btn outline-btn-accent hidden">全部修正</button>
+        </div>
+      </div>
+
+      <div id="diag-adapter" class="diag-adapter hidden"></div>
+      <div id="diag-feedback" class="diag-feedback hidden" role="status" aria-live="polite"></div>
+
+      <div id="diag-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="diag-confirm-msg">
+        <p id="diag-confirm-msg" class="diag-confirm-msg">修改網卡進階屬性會讓網卡中斷連線數秒，確定要繼續嗎？</p>
+        <div class="diag-confirm-actions">
+          <button id="btn-confirm-cancel" type="button" class="outline-btn">取消</button>
+          <button id="btn-confirm-ok" type="button" class="outline-btn outline-btn-accent">繼續修正</button>
+        </div>
+      </div>
+
+      <div id="diag-list" class="diag-list">
+        <div class="diag-placeholder">正在檢查 Windows WOL 設定…</div>
+      </div>
     </section>
 
     <footer class="footer-note">

@@ -38,6 +38,19 @@ func GenerateAPIKey() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// LoadReadOnly reads configPath without creating or modifying files.
+func LoadReadOnly(configPath string) (Config, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return Config{}, err
+	}
+	var cfg Config
+	if err := json.Unmarshal(stripUTF8BOM(data), &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
 // LoadOrInit loads configPath if present; otherwise migrates legacyPath if it exists,
 // or creates a fresh configuration with a generated API key.
 func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err error) {

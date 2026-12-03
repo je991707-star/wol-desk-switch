@@ -10,6 +10,7 @@
   --on-primary-white: #FFFFFF;
   --led-online: #2E9E4F;
   --led-offline: #C62828;
+  --led-muted: #9A9484;
 }
 
 * {
@@ -38,6 +39,37 @@ html, body {
   width: 100%;
   max-width: 704px;
   padding: 28px 32px 24px 32px;
+}
+
+/* ==================== 首次安裝頂部提醒列 ==================== */
+.first-banner {
+  margin-bottom: 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.first-banner-text {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.first-banner-link {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.first-banner-link:hover {
+  text-decoration: underline;
 }
 
 /* ==================== 頂部品牌與狀態列 ==================== */
@@ -89,6 +121,10 @@ html, body {
 
 .led-offline {
   background-color: var(--led-offline);
+}
+
+.led-muted {
+  background-color: var(--led-muted);
 }
 
 .status-text {
@@ -309,15 +345,34 @@ html, body {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms linear;
+  transition: background-color 120ms linear, opacity 120ms linear;
 }
 
-.outline-btn:hover {
+.outline-btn:hover:not(:disabled) {
   background-color: var(--surface-container);
 }
 
-.outline-btn:active {
+.outline-btn:active:not(:disabled) {
   background-color: var(--surface-container-high);
+}
+
+.outline-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.outline-btn-accent {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.outline-btn-accent:hover:not(:disabled) {
+  background-color: rgba(226, 84, 27, 0.08);
+}
+
+.outline-btn-accent:active:not(:disabled) {
+  background-color: rgba(226, 84, 27, 0.14);
 }
 
 /* ==================== 手機連線區塊 ==================== */
@@ -335,6 +390,217 @@ html, body {
   font-size: 13px;
   line-height: 18px;
   color: var(--ink-variant);
+}
+
+/* ==================== WOL 檢查區塊 ==================== */
+.section-diag {
+  margin-top: 24px;
+}
+
+.diag-header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diag-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diag-title-heading {
+  margin: 0;
+}
+
+.diag-summary {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-variant);
+  font-weight: 500;
+}
+
+.diag-summary.has-fail {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.diag-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.diag-adapter {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+.diag-feedback {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+.diag-feedback.is-error {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.diag-feedback.is-ok {
+  color: var(--led-online);
+  font-weight: 600;
+}
+
+.diag-confirm {
+  padding: 12px 14px;
+  margin-top: 10px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diag-confirm-msg {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.diag-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.diag-list {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.diag-placeholder {
+  padding: 14px 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+.diag-item {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.diag-item:last-child {
+  border-bottom: none;
+}
+
+.diag-row-main {
+  min-height: 44px;
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.diag-row-main:hover {
+  background-color: rgba(26, 26, 24, 0.025);
+}
+
+.diag-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.diag-item-title {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.diag-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.diag-current {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-variant);
+  text-align: right;
+}
+
+.diag-current.is-fail {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.diag-fix-btn {
+  height: 28px;
+  padding: 0 10px;
+}
+
+.diag-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-variant);
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.diag-item.is-expanded .diag-chevron {
+  transform: rotate(180deg);
+}
+
+.diag-detail {
+  display: none;
+  padding: 2px 0 12px 20px;
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--ink-variant);
+}
+
+.diag-item.is-expanded .diag-detail {
+  display: block;
+}
+
+.diag-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-bottom: 4px;
+}
+
+.diag-detail-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.diag-detail-text {
+  margin: 0;
 }
 
 /* ==================== 頁尾說明 ==================== */
@@ -378,5 +644,14 @@ html, body {
 
   .key-val.is-masked {
     letter-spacing: 3px;
+  }
+
+  .diag-row-main {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .diag-right {
+    margin-left: auto;
   }
 }

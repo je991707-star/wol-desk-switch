@@ -20,6 +20,7 @@ import (
 	"wolagent/internal/admin"
 	"wolagent/internal/api"
 	"wolagent/internal/config"
+	"wolagent/internal/diagnostics"
 	"wolagent/internal/metrics"
 	"wolagent/internal/netinfo"
 	"wolagent/internal/pairing"
@@ -143,15 +144,17 @@ func main() {
 		})
 	}
 
-	pairServer = pairing.NewServer(
-		func() pairing.Info {
+	diagChecker := diagnostics.NewChecker(cfg.MAC, logger)
+
+	pairServer = pairing.NewServer(pairing.Options{
+		InfoProvider: func() pairing.Info {
 			return pairing.Info{
 				APIKey:   cfg.APIKey,
 				MAC:      resolveMAC(),
 				Hostname: hostname,
 			}
 		},
-		func() pairing.Status {
+		StatusProvider: func() pairing.Status {
 			apiStateMu.RLock()
 			running := apiRunning
 			errMsg := apiErrMsg
@@ -171,13 +174,22 @@ func main() {
 				LastPhoneIP:   lastIP,
 			}
 		},
-		func() {
+		DiagChecker: diagChecker,
+		DiagFixer: func(fctx context.Context, id string) error {
+			return diagnostics.LaunchElevatedFix(fctx, id, logger)
+		},
+		OnDiagUpdated: func(rep diagnostics.Report) {
+			if rep.Supported {
+				tray.SetWarningCount(rep.FailCount)
+			}
+		},
+		OnQuit: func() {
 			logger.Info("received loopback /quit request; shutting down")
 			shutdownAll()
 			tray.Quit()
 		},
-		logger,
-	)
+		Logger: logger,
+	})
 
 	initialErr := ""
 	if pErr := pairServer.Start(); pErr != nil {
@@ -186,15 +198,25 @@ func main() {
 	} else {
 		logger.Info("pairing server listening", "addr", pairing.ListenAddr)
 		if openPairOnStart {
-			if oErr := tray.OpenURL(pairing.PairURL); oErr != nil {
+			if oErr := tray.OpenURL(pairing.PairURL + "?first=1"); oErr != nil {
 				logger.Warn("failed to auto-open pairing page on first install", "err", oErr)
 			}
 		}
 	}
 
+	// Run WOL diagnostics once on startup (no periodic WMI polling) to update tray tooltip count.
+	go func() {
+		rep := diagChecker.Run(ctx)
+		if rep.Supported {
+			tray.SetWarningCount(rep.FailCount)
+			logger.Info("startup WOL diagnostics completed", "failCount", rep.FailCount, "adapter", rep.AdapterName)
+		}
+	}()
+
 	tray.Run(tray.Options{
 		Port:         cfg.Port,
 		PairURL:      pairing.PairURL,
+		DiagURL:      pairing.DiagURL,
 		LogDir:       logDir,
 		InitialError: initialErr,
 		OnShutdown:   shutdownAll,
@@ -264,6 +286,26 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 		logger.Info("running subcommand", "cmd", "--quit")
 		if err := admin.RunQuit(pairing.QuitURL, logger); err != nil {
 			logger.Error("subcommand --quit failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--fix":
+		if len(args) < 2 {
+			err := errors.New("用法：wolagent.exe --fix <id|all>")
+			logger.Error("subcommand --fix failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		fixID := strings.TrimSpace(args[1])
+		cfgMAC := ""
+		if cfg, err := config.LoadReadOnly(config.DefaultConfigPath()); err == nil {
+			cfgMAC = cfg.MAC
+		}
+		logger.Info("running subcommand", "cmd", "--fix", "id", fixID)
+		if err := diagnostics.RunFix(context.Background(), fixID, cfgMAC, logger); err != nil {
+			logger.Error("subcommand --fix failed", "id", fixID, "err", err)
 			fmt.Fprintln(os.Stderr, err)
 			return true, 1
 		}
