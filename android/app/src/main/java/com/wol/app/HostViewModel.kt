@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.wol.app.data.Host
 import com.wol.app.data.SettingsRepository
 import com.wol.app.data.settingsDataStore
+import com.wol.app.network.AgentMetricsPayload
 import com.wol.app.network.AndroidHostNetworkClient
 import com.wol.app.network.HealthCheckResult
 import com.wol.app.network.HostNetworkClient
+import com.wol.app.network.MetricsFetchResult
 import com.wol.app.network.NetworkMath
 import com.wol.app.network.ShutdownResult
 import com.wol.app.state.HostEvent
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,7 +55,20 @@ data class HostUiState(
             val ip = machine.resolvedIp ?: host.cachedIp
             return ip ?: "尚未解析"
         }
+
+    val activeTargetIp: String?
+        get() = host.fixedIp.trim().takeIf { NetworkMath.isValidIpv4(it) }
+            ?: machine.resolvedIp?.takeIf { NetworkMath.isValidIpv4(it) }
+            ?: host.cachedIp?.takeIf { NetworkMath.isValidIpv4(it) }
 }
+
+@Serializable
+data class MetricsUiPayload(
+    val state: String = "idle", // "idle" | "ok" | "unauthorized" | "unavailable"
+    val message: String? = null,
+    val data: AgentMetricsPayload? = null,
+    val seq: Long = 0L,
+)
 
 class HostViewModel(
     application: Application,
@@ -64,15 +80,27 @@ class HostViewModel(
     private val _uiState = MutableStateFlow(HostUiState())
     val uiState: StateFlow<HostUiState> = _uiState.asStateFlow()
 
+    private val _metricsState = MutableStateFlow(MetricsUiPayload())
+    val metricsState: StateFlow<MetricsUiPayload> = _metricsState.asStateFlow()
+
     private var pollingJob: Job? = null
+    private var metricsPollingJob: Job? = null
     private var tickerJob: Job? = null
     private var lastConfigSignature: Pair<String?, String>? = null
+    private var isInForeground: Boolean = false
+    private var metricsSeq: Long = 0L
 
     init {
         refreshDetectedBroadcast()
         observeSettings()
         startTicker()
         restartPolling(immediate = true)
+    }
+
+    fun setForeground(foreground: Boolean) {
+        if (isInForeground == foreground) return
+        isInForeground = foreground
+        syncMetricsPolling()
     }
 
     private fun observeSettings() {
@@ -98,6 +126,7 @@ class HostViewModel(
                 if (configChanged) {
                     restartPolling(immediate = true)
                 }
+                syncMetricsPolling()
             }
         }
     }
@@ -169,6 +198,7 @@ class HostViewModel(
                 wolErrorMessage = null,
             )
         }
+        syncMetricsPolling()
 
         viewModelScope.launch {
             runCatching {
@@ -190,8 +220,7 @@ class HostViewModel(
         val snapshot = _uiState.value
         if (snapshot.machine.status != HostStatus.ONLINE) return
 
-        val targetIp = snapshot.host.fixedIp.trim()
-            .ifEmpty { snapshot.machine.resolvedIp ?: snapshot.host.cachedIp.orEmpty() }
+        val targetIp = snapshot.activeTargetIp.orEmpty()
         if (!NetworkMath.isValidIpv4(targetIp)) {
             _uiState.update { current ->
                 current.copy(
@@ -218,6 +247,7 @@ class HostViewModel(
                             wolErrorMessage = null,
                         )
                     }
+                    syncMetricsPolling()
                     restartPolling(immediate = false)
                 }
 
@@ -252,6 +282,7 @@ class HostViewModel(
             while (isActive) {
                 delay(TICKER_INTERVAL_MS)
                 val now = System.currentTimeMillis()
+                var statusChanged = false
                 _uiState.update { current ->
                     val status = current.machine.status
                     if (status == HostStatus.BOOTING || status == HostStatus.SHUTTING_DOWN) {
@@ -263,6 +294,9 @@ class HostViewModel(
                                 shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
                             ),
                         )
+                        if (nextMachine.status != status) {
+                            statusChanged = true
+                        }
                         val startedAt = nextMachine.transitionStartedAtMs ?: now
                         val elapsed = ((now - startedAt) / 1_000L).toInt().coerceAtLeast(0)
                         current.copy(
@@ -279,6 +313,9 @@ class HostViewModel(
                     } else {
                         current
                     }
+                }
+                if (statusChanged) {
+                    syncMetricsPolling()
                 }
             }
         }
@@ -315,8 +352,68 @@ class HostViewModel(
                             wolErrorMessage = if (nextMachine.status == HostStatus.ONLINE) null else current.wolErrorMessage,
                         )
                     }
+                    syncMetricsPolling()
                 }
                 delay(HostStateMachine.POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    /**
+     * Polls GET /metrics every 2 seconds ONLY while status == ONLINE and Activity is in foreground.
+     * Failures never alter the power state machine.
+     */
+    private fun syncMetricsPolling() {
+        val shouldPoll = isInForeground && _uiState.value.machine.status == HostStatus.ONLINE
+        if (!shouldPoll) {
+            metricsPollingJob?.cancel()
+            metricsPollingJob = null
+            if (_uiState.value.machine.status != HostStatus.ONLINE && _metricsState.value.state != "idle") {
+                _metricsState.value = MetricsUiPayload(
+                    state = "idle",
+                    message = null,
+                    data = null,
+                    seq = ++metricsSeq,
+                )
+            }
+            return
+        }
+
+        if (metricsPollingJob?.isActive == true) {
+            return
+        }
+
+        metricsPollingJob = viewModelScope.launch {
+            while (isActive && isInForeground && _uiState.value.machine.status == HostStatus.ONLINE) {
+                val snapshot = _uiState.value
+                val ip = snapshot.activeTargetIp
+                if (ip != null) {
+                    val nextPayload = when (val res = networkClient.fetchMetrics(ip, snapshot.host.effectiveApiKey)) {
+                        is MetricsFetchResult.Success -> MetricsUiPayload(
+                            state = "ok",
+                            message = null,
+                            data = res.payload,
+                            seq = ++metricsSeq,
+                        )
+                        MetricsFetchResult.Unauthorized -> MetricsUiPayload(
+                            state = "unauthorized",
+                            message = "API Key 錯誤",
+                            data = null,
+                            seq = ++metricsSeq,
+                        )
+                        is MetricsFetchResult.Failure -> MetricsUiPayload(
+                            state = "unavailable",
+                            message = "暫無資料",
+                            data = null,
+                            seq = ++metricsSeq,
+                        )
+                    }
+                    // Guard against emitting after leaving ONLINE or entering background
+                    if (isInForeground && _uiState.value.machine.status == HostStatus.ONLINE) {
+                        _metricsState.value = nextPayload
+                    }
+                }
+                delay(METRICS_POLL_INTERVAL_MS)
             }
         }
     }
@@ -401,5 +498,6 @@ class HostViewModel(
 
     companion object {
         private const val TICKER_INTERVAL_MS = 1_000L
+        private const val METRICS_POLL_INTERVAL_MS = 2_000L
     }
 }

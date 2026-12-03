@@ -1,6 +1,7 @@
 package com.wol.app.network
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 @Serializable
 data class AgentHealthPayload(
@@ -8,6 +9,61 @@ data class AgentHealthPayload(
     val mac: String = "",
     val uptimeSec: Long = 0L,
 )
+
+@Serializable
+data class AgentMetricsPayload(
+    val ts: String? = null,
+    val cpu: CpuMetricsPayload? = null,
+    val mem: MemMetricsPayload? = null,
+    val gpu: GpuMetricsPayload? = null,
+    val disks: List<DiskMetricsPayload>? = null,
+    val net: NetMetricsPayload? = null,
+    val uptimeSec: Long? = null,
+)
+
+@Serializable
+data class CpuMetricsPayload(
+    val usage: Double? = null,
+    val name: String? = null,
+)
+
+@Serializable
+data class MemMetricsPayload(
+    val usedMB: Long? = null,
+    val totalMB: Long? = null,
+)
+
+@Serializable
+data class GpuMetricsPayload(
+    val name: String? = null,
+    val usage: Double? = null,
+    val vramUsedMB: Long? = null,
+    val vramTotalMB: Long? = null,
+    val tempC: Double? = null,
+)
+
+@Serializable
+data class DiskMetricsPayload(
+    val name: String? = null,
+    val usedGB: Double? = null,
+    val totalGB: Double? = null,
+)
+
+@Serializable
+data class NetMetricsPayload(
+    val rxKBps: Double? = null,
+    val txKBps: Double? = null,
+)
+
+object AgentMetricsParser {
+    private val json = Json {
+        ignoreUnknownKeys = true
+    }
+
+    fun parse(rawJson: String): AgentMetricsPayload {
+        return json.decodeFromString(rawJson)
+    }
+}
 
 sealed interface HealthCheckResult {
     data class Online(
@@ -32,4 +88,10 @@ sealed interface ShutdownResult {
     data object Accepted : ShutdownResult
     data object Unauthorized : ShutdownResult
     data class Failure(val reason: String) : ShutdownResult
+}
+
+sealed interface MetricsFetchResult {
+    data class Success(val payload: AgentMetricsPayload) : MetricsFetchResult
+    data object Unauthorized : MetricsFetchResult
+    data class Failure(val reason: String) : MetricsFetchResult
 }

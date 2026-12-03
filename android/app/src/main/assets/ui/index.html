@@ -11,10 +11,17 @@
   <div id="main-view" class="view">
     <header class="top-bar">
       <div id="host-title" class="host-title">Windows 主機</div>
-      <button id="btn-open-settings" type="button" class="text-btn">設定</button>
+      <div class="top-actions">
+        <button id="btn-mini-shutdown" type="button" class="mini-shutdown-btn hidden">
+          <span id="mini-shutdown-fill" class="mini-shutdown-fill"></span>
+          <span class="mini-shutdown-label">長按關機</span>
+        </button>
+        <button id="btn-open-settings" type="button" class="text-btn">設定</button>
+      </div>
     </header>
 
-    <main class="center-stage">
+    <!-- 非 ONLINE 狀態：中央單一大按鈕 -->
+    <main id="power-stage" class="center-stage">
       <div class="button-wrap">
         <svg id="progress-ring" class="ring-svg" viewBox="0 0 244 244" aria-hidden="true">
           <circle class="ring-track" cx="122" cy="122" r="116" />
@@ -39,7 +46,100 @@
       </div>
     </main>
 
-    <footer class="bottom-bar">
+    <!-- ONLINE 狀態：監控儀表板（直向／橫向免捲動） -->
+    <main id="monitor-stage" class="monitor-stage hidden">
+      <div id="monitor-alert" class="monitor-alert hidden"></div>
+
+      <div class="monitor-columns">
+        <!-- 左欄（直向為上方） -->
+        <div class="monitor-col col-primary">
+          <!-- CPU -->
+          <section id="card-cpu" class="m-card m-card-chart">
+            <div class="m-card-head">
+              <div class="m-head-left">
+                <div class="m-label">CPU</div>
+                <div id="cpu-name" class="m-subname"></div>
+              </div>
+              <div id="cpu-usage" class="m-big-val">--%</div>
+            </div>
+            <div class="chart-box">
+              <canvas id="chart-cpu" class="spark-canvas"></canvas>
+            </div>
+          </section>
+
+          <!-- GPU -->
+          <section id="card-gpu" class="m-card m-card-chart m-card-gpu">
+            <div class="m-card-head">
+              <div class="m-head-left">
+                <div class="m-label-row">
+                  <span class="m-label">GPU</span>
+                  <span id="gpu-temp" class="m-temp hidden"></span>
+                </div>
+                <div id="gpu-name" class="m-subname"></div>
+              </div>
+              <div id="gpu-usage" class="m-big-val">--%</div>
+            </div>
+            <div id="gpu-chart-wrap" class="chart-box">
+              <canvas id="chart-gpu" class="spark-canvas"></canvas>
+            </div>
+            <div id="gpu-vram-row" class="bar-block hidden">
+              <div class="bar-meta">
+                <span class="bar-name">顯示記憶體</span>
+                <span id="gpu-vram-text" class="bar-val mono"></span>
+              </div>
+              <div class="bar-track">
+                <div id="gpu-vram-fill" class="bar-fill fill-green"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 右欄（直向為下方） -->
+        <div class="monitor-col col-secondary">
+          <!-- 記憶體 -->
+          <section id="card-mem" class="m-card">
+            <div class="bar-meta">
+              <span class="m-label">記憶體</span>
+              <span id="mem-text" class="bar-val mono">--</span>
+            </div>
+            <div class="bar-track bar-track-lg">
+              <div id="mem-fill" class="bar-fill fill-blue"></div>
+            </div>
+          </section>
+
+          <!-- 磁碟 -->
+          <section id="card-disks" class="m-card m-card-disks">
+            <div class="m-label m-disks-title">磁碟</div>
+            <div id="disks-list" class="disks-list"></div>
+          </section>
+
+          <!-- 網路與開機時間 -->
+          <div id="row-bottom" class="m-split-row">
+            <section id="card-net" class="m-card m-half">
+              <div class="m-label">網路</div>
+              <div class="net-lines">
+                <div class="net-line">
+                  <span class="net-dir">下載</span>
+                  <span id="net-rx" class="net-val mono">--</span>
+                </div>
+                <div class="net-line">
+                  <span class="net-dir">上傳</span>
+                  <span id="net-tx" class="net-val mono">--</span>
+                </div>
+              </div>
+            </section>
+
+            <section id="card-uptime" class="m-card m-half">
+              <div class="m-label">開機時間</div>
+              <div id="uptime-text" class="uptime-val">--</div>
+              <div id="monitor-ip" class="uptime-ip mono"></div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer id="bottom-bar" class="bottom-bar">
       <span id="footer-status" class="footer-status"></span>
     </footer>
   </div>
@@ -76,12 +176,12 @@
       </div>
 
       <div class="field">
-        <label for="input-apikey">API Key（關機驗證）</label>
+        <label for="input-apikey">API Key（關機與監控驗證）</label>
         <div class="input-with-btn">
           <input id="input-apikey" type="text" placeholder="掃描 Windows 畫面 QR Code 或手動輸入" autocomplete="off" />
           <button id="btn-scan-qr" type="button" class="inline-btn">掃描 QR</button>
         </div>
-        <div id="hint-apikey" class="field-hint">送出關機指令時帶入 X-API-Key Header</div>
+        <div id="hint-apikey" class="field-hint">送出請求時帶入 X-API-Key Header</div>
       </div>
 
       <div class="field">

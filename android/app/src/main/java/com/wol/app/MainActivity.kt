@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     uiReady = true
                     pushStateToWeb(viewModel.uiState.value)
+                    pushMetricsToWeb(viewModel.metricsState.value)
                 }
             }
         }
@@ -108,13 +109,32 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.uiState.collect { state ->
-                    if (uiReady) {
-                        pushStateToWeb(state)
+                launch {
+                    viewModel.uiState.collect { state ->
+                        if (uiReady) {
+                            pushStateToWeb(state)
+                        }
+                    }
+                }
+                launch {
+                    viewModel.metricsState.collect { metrics ->
+                        if (uiReady) {
+                            pushMetricsToWeb(metrics)
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setForeground(true)
+    }
+
+    override fun onStop() {
+        viewModel.setForeground(false)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -167,6 +187,11 @@ class MainActivity : ComponentActivity() {
         webView.evaluateJavascript("window.renderAppState($encoded);", null)
     }
 
+    private fun pushMetricsToWeb(metrics: MetricsUiPayload) {
+        val encoded = json.encodeToString(metrics)
+        webView.evaluateJavascript("window.onMetrics($encoded);", null)
+    }
+
     private fun launchQrScanner() {
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -203,6 +228,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 uiReady = true
                 pushStateToWeb(viewModel.uiState.value)
+                pushMetricsToWeb(viewModel.metricsState.value)
             }
         }
 

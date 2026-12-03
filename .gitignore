@@ -13,6 +13,8 @@ android/.idea/
 agent/bin/
 agent/obj/
 agent/publish/
+agent.Tests/bin/
+agent.Tests/obj/
 agent-gui/bin/
 agent-gui/obj/
 agent-gui/publish/

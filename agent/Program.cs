@@ -1,7 +1,9 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using WolAgent;
+using WolAgent.Metrics;
 
 // Set ContentRootPath explicitly so Windows Service (cwd = System32) loads appsettings.json next to WolAgent.exe.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -14,6 +16,14 @@ builder.Host.UseWindowsService(options =>
 {
     options.ServiceName = "WolAgent";
 });
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
+});
+
+builder.Services.AddSingleton<MetricsSamplerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MetricsSamplerService>());
 
 var configuredPort = builder.Configuration.GetValue<int?>("Port") ?? 47800;
 
@@ -71,6 +81,18 @@ app.MapGet("/health", () =>
         Hostname: Environment.MachineName,
         Mac: mac,
         UptimeSec: uptimeSec));
+});
+
+app.MapGet("/metrics", async (HttpContext context, MetricsSamplerService sampler, CancellationToken ct) =>
+{
+    if (!IsAuthorized(context))
+    {
+        logger.LogWarning("Rejected unauthorized GET /metrics from {RemoteIp}", context.Connection.RemoteIpAddress);
+        return Results.Unauthorized();
+    }
+
+    var snapshot = await sampler.GetSnapshotAsync(ct);
+    return Results.Ok(snapshot);
 });
 
 app.MapPost("/power/shutdown", (HttpContext context) =>

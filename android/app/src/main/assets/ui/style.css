@@ -27,8 +27,8 @@ html, body {
 
 /* 頂部列 */
 .top-bar {
-  height: 60px;
-  padding: 0 20px;
+  height: 50px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -40,13 +40,21 @@ html, body {
 }
 
 .host-title {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2328;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-right: 12px;
+  margin-right: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
 .settings-title {
@@ -60,13 +68,13 @@ html, body {
 }
 
 .text-btn {
-  height: 36px;
-  padding: 0 14px;
+  height: 34px;
+  padding: 0 12px;
   border: 1px solid #d1cec5;
   border-radius: 6px;
   background-color: #ffffff;
   color: #1f2328;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -75,7 +83,41 @@ html, body {
   background-color: #e8e6de;
 }
 
-/* 主畫面中央區 */
+/* ONLINE 縮小版長按 2 秒關機按鈕 */
+.mini-shutdown-btn {
+  position: relative;
+  overflow: hidden;
+  height: 34px;
+  padding: 0 12px;
+  margin-right: 8px;
+  border: 1px solid #c99292;
+  border-radius: 6px;
+  background-color: #fdf6f6;
+  color: #9b2222;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.mini-shutdown-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 0%;
+  background-color: #f2c6c6;
+  pointer-events: none;
+}
+
+.mini-shutdown-label {
+  position: relative;
+  z-index: 1;
+}
+
+/* 非 ONLINE 主畫面中央大按鈕 */
 .center-stage {
   flex: 1;
   display: flex;
@@ -190,12 +232,6 @@ html, body {
   color: #1e4e82;
 }
 
-.power-btn.state-online {
-  border-color: #267347;
-  background-color: #f3f9f5;
-  color: #1c5836;
-}
-
 .power-btn.state-shutting-down {
   border-color: #b2680e;
   background-color: #fdf8f1;
@@ -252,7 +288,7 @@ html, body {
 }
 
 .bottom-bar {
-  height: 40px;
+  height: 32px;
   padding: 0 20px;
   display: flex;
   align-items: center;
@@ -264,6 +300,365 @@ html, body {
   font-size: 12px;
   color: #7c8189;
   font-family: monospace;
+}
+
+/* ONLINE 監控儀表板（純 Flexbox、無 CSS Grid、無 CSS 變數、免捲動） */
+.monitor-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px 12px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.monitor-alert {
+  padding: 7px 12px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  border: 1px solid #d9a15b;
+  background-color: #fdf5e8;
+  color: #8a4f0a;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.monitor-alert.alert-error {
+  border-color: #d68c8c;
+  background-color: #fdf2f2;
+  color: #9b2222;
+}
+
+.monitor-columns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.monitor-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.col-primary {
+  flex: 1.3;
+  margin-bottom: 8px;
+}
+
+.col-secondary {
+  flex: 1;
+}
+
+.m-card {
+  background-color: #ffffff;
+  border: 1px solid #dfddd6;
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.col-primary .m-card + .m-card,
+.col-secondary .m-card + .m-card,
+.col-secondary .m-card + .m-split-row {
+  margin-top: 8px;
+}
+
+.m-card-chart {
+  flex: 1;
+}
+
+.m-card-gpu {
+  flex: 1.25;
+}
+
+.m-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.m-head-left {
+  min-width: 0;
+  flex: 1;
+  margin-right: 8px;
+}
+
+.m-label-row {
+  display: flex;
+  align-items: center;
+}
+
+.m-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c626a;
+  letter-spacing: 0.3px;
+}
+
+.m-temp {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: #f3f2ee;
+  border: 1px solid #dfddd6;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a4f0a;
+  font-family: monospace;
+}
+
+.m-subname {
+  font-size: 11px;
+  color: #7c8189;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.m-big-val {
+  font-size: 24px;
+  font-weight: 700;
+  color: #1f2328;
+  line-height: 1.05;
+  font-family: monospace;
+  flex-shrink: 0;
+}
+
+.chart-box {
+  flex: 1;
+  min-height: 36px;
+  margin-top: 6px;
+  background-color: #faf9f6;
+  border: 1px solid #eae8e1;
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+}
+
+.spark-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.bar-block {
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+
+.bar-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.bar-name {
+  font-size: 11px;
+  color: #646970;
+}
+
+.bar-val {
+  font-size: 12px;
+  color: #1f2328;
+  font-weight: 500;
+}
+
+.bar-track {
+  width: 100%;
+  height: 6px;
+  background-color: #eae8e1;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.bar-track-lg {
+  height: 8px;
+  border-radius: 4px;
+  margin-top: 3px;
+}
+
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 3px;
+}
+
+.fill-blue {
+  background-color: #2563a6;
+}
+
+.fill-green {
+  background-color: #267347;
+}
+
+.fill-slate {
+  background-color: #4f5d6b;
+}
+
+.m-card-disks {
+  flex: 1;
+  justify-content: center;
+}
+
+.m-disks-title {
+  margin-bottom: 6px;
+}
+
+.disks-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.disk-item + .disk-item {
+  margin-top: 6px;
+}
+
+.m-split-row {
+  display: flex;
+  flex-direction: row;
+  flex-shrink: 0;
+}
+
+.m-half {
+  flex: 1;
+  min-width: 0;
+}
+
+.m-half + .m-half {
+  margin-left: 8px;
+}
+
+.net-lines {
+  margin-top: 5px;
+}
+
+.net-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.net-line + .net-line {
+  margin-top: 3px;
+}
+
+.net-dir {
+  font-size: 11px;
+  color: #646970;
+}
+
+.net-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2328;
+}
+
+.uptime-val {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2328;
+  margin-top: 5px;
+  line-height: 1.25;
+}
+
+.uptime-ip {
+  font-size: 11px;
+  color: #7c8189;
+  margin-top: 3px;
+}
+
+/* 橫向版面（1280×720 / 640×360 CSS px）：左右雙欄免捲動 */
+@media (orientation: landscape) {
+  .top-bar {
+    height: 42px;
+    padding: 0 14px;
+  }
+
+  .host-title {
+    font-size: 15px;
+  }
+
+  .text-btn,
+  .mini-shutdown-btn {
+    height: 30px;
+    font-size: 12px;
+    padding: 0 10px;
+  }
+
+  .monitor-stage {
+    padding: 8px 12px 10px 12px;
+  }
+
+  .monitor-columns {
+    flex-direction: row;
+  }
+
+  .col-primary {
+    flex: 1.15;
+    margin-bottom: 0;
+    margin-right: 8px;
+  }
+
+  .col-secondary {
+    flex: 1;
+  }
+
+  .m-card {
+    padding: 7px 10px;
+  }
+
+  .m-big-val {
+    font-size: 20px;
+  }
+
+  .chart-box {
+    min-height: 28px;
+    margin-top: 4px;
+  }
+
+  .bar-block {
+    margin-top: 5px;
+  }
+
+  .uptime-val {
+    font-size: 13px;
+  }
+
+  .button-wrap {
+    width: 196px;
+    height: 196px;
+  }
+
+  .ring-svg {
+    width: 196px;
+    height: 196px;
+  }
+
+  .power-btn {
+    width: 170px;
+    height: 170px;
+  }
+
+  .power-icon {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 8px;
+  }
+
+  .power-label {
+    font-size: 17px;
+  }
 }
 
 /* 設定頁 */

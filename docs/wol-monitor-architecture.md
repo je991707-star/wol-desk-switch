@@ -1,42 +1,45 @@
-# 桌面開機鍵 + 遠端關機 App：架構規劃
+# 桌面開機鍵 + 資源監控 App：架構規劃
 
-> 用途：把一台閒置 Android 手機（Android 7.0 / 7.1）放在桌上，**當作主機的開關機按鈕**（WOL 開機 + Agent HTTP 關機）。
-> 範圍：先支援主力 Windows 主機，之後再擴充多台機器。只在家用區網內使用。
+> 用途：把一台閒置 Android 手機（Android 7.0 / 7.1）放在桌上，**當作主機的開關機按鈕**（WOL 開機 + Agent HTTP 關機），並在主機開機且 App 在前景時顯示即時效能監控。
+> 範圍：支援主力 Windows 主機，只在家用區網內使用。
 
 ---
 
 ## 1. 運作方式
 
 ```
-┌──────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet         ┌────────────────────┐
-│ 閒置手機（桌上）      │ ─────────────────────────────────────────────────▶ │ Windows 主機        │
-│ Android 7.0 / 7.1    │                                                    │                    │
-│                      │   手機主動輪詢：每 5 秒 GET /health (TCP 47800)      │ 輕量 Agent 服務     │
-│ [關機] 開機          │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP)      │
-│ [開機中] 開機中…      │   長按 2 秒確認：POST /power/shutdown (X-API-Key)  │ /health            │
-│ [已開機] 長按關機     │                                                    │ /power/shutdown    │
-│ [關機中] 關機中…      │   配對：Windows GUI 顯示 QR Code → 手機掃描填入     │ /power/cancel      │
-└──────────────────────┘                                                    └────────────────────┘
+┌─────────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet         ┌────────────────────────┐
+│ 閒置手機（桌上）         │ ─────────────────────────────────────────────────▶ │ Windows 主機            │
+│ Android 7.0 / 7.1       │                                                    │                        │
+│                         │   狀態輪詢：每 5 秒 GET /health (TCP 47800)        │ 輕量 Agent 服務         │
+│ [關機] 開機             │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP，無廣播)   │
+│ [開機中] 開機中…         │   前景監控：ONLINE 時每 2 秒 GET /metrics          │ /health                │
+│ [已開機] 監控儀表板      │   關機指令：POST /power/shutdown (X-API-Key)       │ /metrics               │
+│          + 縮小長按關機  │                                                    │ /power/shutdown        │
+│ [關機中] 關機中…         │   配對：Windows GUI 顯示 QR Code → 手機掃描填入     │ /power/cancel          │
+└─────────────────────────┘                                                    └────────────────────────┘
 ```
 
 元件組成：
 
-1. **手機 App（`android/`）**：淺色 HTML + CSS（WebView）全螢幕常亮單一大按鈕介面，支援掃描 QR Code 填入 API Key 與 MAC。
-2. **主機 Agent 服務（`agent/`）**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health` 與電源控制請求。
+1. **手機 App（`android/`）**：淺色 HTML + CSS（WebView）全螢幕常亮介面；離線時為單一大按鈕，在線且前景時切換為效能監控儀表板與縮小版長按關機鍵，並支援掃描 QR Code 填入 API Key 與 MAC。
+2. **主機 Agent 服務（`agent/`）**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health`、`/metrics` 與電源控制請求；監控取樣只使用 Windows 內建 API／效能計數器與選用 `nvml.dll`，不安裝核心驅動、不使用 LibreHardwareMonitor。
 3. **主機 QR Code 小工具（`agent-gui/`）**：原生淺色 Windows GUI，讀取設定檔並顯示包含 API Key、MAC 與主機名稱的配對 QR Code。
 
 ---
 
-## 2. 手機畫面（淺色單一大按鈕，四種狀態自動切換）
+## 2. 手機畫面（淺色介面，四種狀態自動切換）
 
-整體採淺暖灰白配色（避免舊 LCD 螢幕在深色背景出現老化亮點），主畫面右上角直接提供「設定」按鈕，中央僅保留一顆大按鈕：
+整體採淺暖灰白配色（避免舊 LCD 螢幕在深色背景出現老化亮點），主畫面右上角直接提供「設定」按鈕：
 
-| 主機狀態 | 判斷方式 | 按鈕文字與行為 |
+| 主機狀態 | 判斷方式（僅由 `/health` 驅動） | 畫面與行為 |
 |---|---|---|
-| **關機（OFF）** | 連續 3 次 `GET /health` 失敗（或初始尚未連線） | **「開機」**；單擊震動並送出 WOL Magic Packet |
-| **開機中（BOOTING）** | 按下開機後 120 秒內，`/health` 尚未回應 200 且 MAC 相符 | **「開機中…」** + 經過秒數；超過 120 秒回到 OFF 並顯示「開機失敗」 |
-| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **「已開機／長按關機」**；長按 2 秒並於確認對話框按「確定」才送出關機指令 |
-| **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | **「關機中…」** + 經過秒數；連續 3 次 `/health` 失敗回到 OFF；超過 120 秒仍成功回到 ONLINE 並顯示「關機失敗」 |
+| **關機（OFF）** | 連續 3 次 `GET /health` 失敗（或初始尚未連線） | 中央大按鈕 **「開機」**；單擊震動並送出 WOL Magic Packet |
+| **開機中（BOOTING）** | 按下開機後 120 秒內，`/health` 尚未回應 200 且 MAC 相符 | 中央大按鈕 **「開機中…」** + 經過秒數；超過 120 秒回到 OFF 並顯示「開機失敗」 |
+| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **效能監控儀表板**（CPU／GPU 百分比與 60 筆 Canvas 2D 折線圖、記憶體、顯示記憶體、GPU 溫度、各固定磁碟、網路下載／上傳、開機時間），頂部保留縮小版 **「長按關機」**（長按 2 秒 + 確認對話框「確定」）；直向／橫向皆免捲動 |
+| **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | 中央大按鈕 **「關機中…」** + 經過秒數；連續 3 次 `/health` 失敗回到 OFF；超過 120 秒仍成功回到 ONLINE 並顯示「關機失敗」 |
+
+- `/metrics` 僅在 `ONLINE` 且 Activity 位於前景（`onStart`～`onStop`）時每 2 秒抓取一次；`/metrics` 失敗或 401 **絕不影響開關機狀態機**（401 顯示「API Key 錯誤」，其餘失敗顯示「暫無資料」）。
 
 ---
 
@@ -71,12 +74,6 @@
 - 系統的省電／自動啟動管理（InLife UI）中，把自己的 App 加入白名單（若有此選項）。
 - 準備 micro-USB 充電器與手機支架。
 
-### 3.5 驗收：用 A3 實測
-在 A3 上安裝 App，掃描 Windows GUI 的 QR Code 或輸入 MAC 與 API Key，實際測試：
-1. 主機從 Windows 正常關機。
-2. 用 A3 送出 WOL → 主機開機並自動偵測為已開機。
-3. 長按關機並確認 → 主機 10 秒後關機。
-
 ---
 
 ## 4. 手機 App
@@ -85,9 +82,9 @@
 
 | 項目 | 選擇 |
 |---|---|
-| 語言／UI | Kotlin + WebView（本地淺色 HTML + CSS + ES5 JS） |
+| 語言／UI | Kotlin + WebView（本地淺色 HTML + Flexbox CSS + ES5 JS + 原生 Canvas 2D，無 CSS Grid／CSS 變數／外部 CDN） |
 | QR Code 掃描 | `zxing-android-embedded`（純離線，不依賴 Google Play Services） |
-| 網路 | 標準函式庫 `DatagramSocket`（WOL／ARP 掃描）與 `HttpURLConnection`（`/health`、`/power/shutdown`） |
+| 網路 | 標準函式庫 `DatagramSocket`（WOL／ARP 掃描）與 `HttpURLConnection`（`/health`、`/metrics`、`/power/shutdown`） |
 | JSON | kotlinx.serialization |
 | 設定儲存 | DataStore（`List<Host>`：主機名稱、MAC、固定 IP、廣播覆寫、API Key、開機逾時、快取 IP） |
 | 架構 | 單一 ViewModel + StateFlow + Pure Kotlin 狀態機 reducer，不使用 Room、Hilt、Retrofit |
@@ -97,22 +94,22 @@
 ```
 android/app/src/main/
 ├── assets/ui/
-│   ├── index.html               # 淺色主畫面（單一大按鈕 + 設定按鈕）與設定頁
-│   ├── style.css                # 淺暖灰白樣式（相容 Android 7.0 WebView）
-│   └── app.js                   # ES5 互動、長按 2 秒關機與 AndroidBridge 橋接
+│   ├── index.html               # 淺色主畫面（大按鈕／ONLINE 監控儀表板 + 縮小長按關機）與設定頁
+│   ├── style.css                # 淺暖灰白純 Flexbox 樣式（支援直向與橫向免捲動、相容 Android 7.0 WebView）
+│   └── app.js                   # ES5 互動、Canvas 2D 60 筆折線圖、精準 DOM 更新與 AndroidBridge 橋接
 └── java/com/wol/app/
-    ├── MainActivity.kt          # 全螢幕沉浸、FLAG_KEEP_SCREEN_ON、WebView 橋接與 QR 掃描啟動
-    ├── HostViewModel.kt         # 輪詢協調、IP 解析、WOL 與關機呼叫
-    ├── state/HostStateMachine.kt# Pure Kotlin 四狀態機 reducer
+    ├── MainActivity.kt          # 全螢幕沉浸、FLAG_KEEP_SCREEN_ON、onStart/onStop 前景追蹤、WebView 橋接與 QR 掃描
+    ├── HostViewModel.kt         # 5 秒 /health 輪詢、ONLINE 前景 2 秒 /metrics 輪詢、IP 解析、WOL 與關機
+    ├── state/HostStateMachine.kt# Pure Kotlin 四狀態機 reducer（僅由 /health 與電源操作驅動）
     ├── wol/
     │   ├── MacAddress.kt        # MAC 格式驗證與正規化（大寫、: 分隔、補齊前導 0）
     │   ├── MagicPacket.kt       # 送 WOL（UDP 9 / 7 + MulticastLock）
     │   └── PairingQrParser.kt   # 配對 QR Code（JSON 或純文字 API Key）解析
     ├── network/
-    │   ├── AgentModels.kt       # /health 與關機結果資料模型
+    │   ├── AgentModels.kt       # /health、/metrics（全欄位可為 null）與關機結果資料模型
     │   ├── NetworkMath.kt       # DHCP little-endian 與廣播位址／子網計算
     │   ├── ArpParser.kt         # /proc/net/arp 解析
-    │   └── HostDiscovery.kt     # ARP 解析（60 秒掃描節流）、GET /health、POST /power/shutdown
+    │   └── HostDiscovery.kt     # ARP 解析（60 秒掃描節流）、GET /health、GET /metrics、POST /power/shutdown
     └── data/Settings.kt         # DataStore（List<Host>）
 ```
 
@@ -122,8 +119,8 @@ Magic Packet = `6 bytes 0xFF` + `MAC 重複 16 次`，以 UDP 廣播送出至 po
 
 ### 4.4 找出主機 IP（固定 IP 或 MAC 查 ARP）
 
-- **開機（WOL）本來就只用 MAC**，是廣播封包，完全不需要 IP。
-- **詢問 `/health` 與送出關機指令才需要 IP**，解析優先序如下：
+- **開機（WOL）只用 MAC**，完全不需要 IP。
+- **詢問 `/health`、`/metrics` 與送出關機指令**之 IP 解析優先序：
   1. **固定 IP（選填）**：若設定頁有填寫固定 IP，直接使用該 IP，**完全不做 ARP 掃描**。
   2. **快取 IP**：未填固定 IP 時，優先使用 DataStore 中的 `cachedIp`。
   3. **重新解析 ARP**：僅在快取 IP 連不上，或 `/health` 回傳的 `mac` 與設定不符（清除快取）時觸發：
@@ -132,7 +129,7 @@ Magic Packet = `6 bytes 0xFF` + `MAC 重複 16 次`，以 UDP 廣播送出至 po
      - 子網掃描最多 **每 60 秒執行一次**。
 - 注意：**ARP 表只用來找 IP，不用來判斷主機是否開機**。是否開機一律以 `GET http://<ip>:47800/health` 回應 200 且 `mac` 正規化後相符為準。
 
-### 4.5 狀態機與開關機偵測
+### 4.5 狀態機與監控輪詢
 
 ```
 OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ ONLINE
@@ -146,22 +143,9 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
  └─────────────────── SHUTTING_DOWN ◀────────────────────┘
 ```
 
-- **輪詢**：每 5 秒送一次 `GET http://<ip>:47800/health`（逾時 2 秒）。
-- **關機**：在 `ONLINE` 長按大按鈕 2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-API-Key`，逾時 3 秒）。
-  - 回應 `401`：顯示「API Key 錯誤」，維持 `ONLINE`。
-  - 連線失敗：顯示錯誤訊息，維持 `ONLINE`。
-
-### 4.6 螢幕保持與使用方式
-
-| 需求 | 做法 |
-|---|---|
-| 螢幕常亮 | `FLAG_KEEP_SCREEN_ON`；搭配開發者選項「充電時保持螢幕開啟」 |
-| 全螢幕 | 沉浸式隱藏狀態列與導覽列 |
-| 配色與亮度 | 淺暖灰白介面（遮蔽 LCD 老化亮點）；由系統自行控制亮度 |
-| 進入設定 | 主畫面右上角直接點擊「設定」按鈕 |
-| 擺放 | 手機支架，接充電器 |
-
-**電池注意**：手機長期插電、電量維持 100%，電池容易老化甚至膨脹，舊手機尤其要注意。可以用定時智慧插座讓它充放電循環，並定期檢查有沒有鼓起來。
+- **狀態輪詢**：每 5 秒送一次 `GET http://<ip>:47800/health`（逾時 2 秒）。
+- **監控輪詢**：僅在 `ONLINE` 且 Activity 處於前景（`onStart`～`onStop`）時，每 2 秒送一次 `GET http://<ip>:47800/metrics`（Header 帶 `X-API-Key`，逾時 2 秒），以 `window.onMetrics(...)` 推送至前端；離開 `ONLINE` 或切到背景立即停止並清空折線圖歷史。
+- **關機**：長按「長按關機」2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-API-Key`，逾時 3 秒）。
 
 ---
 
@@ -169,20 +153,34 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 
 ### 5.1 技術架構
 
-- **背景服務（`agent/`）**：.NET 10 LTS Worker Service + ASP.NET Core Minimal API，以 Windows 服務執行（`UseWindowsService`），發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。**純被動模式**：不發送任何 UDP 廣播、多播或 mDNS 封包。
-- **配對 GUI（`agent-gui/`）**：.NET 10 WinForms 原生淺色桌面小工具（`WolAgentGui.exe`），讀取 `C:\Program Files\WolAgent\appsettings.json` 的 `ApiKey` 與主機實體乙太網卡 MAC，產生配對 QR Code（`{"apiKey":"...","mac":"...","hostname":"..."}`）供手機直接掃描。
+- **背景服務（`agent/`）**：.NET 10 LTS Worker Service + ASP.NET Core Minimal API，以 Windows 服務（LocalSystem / Session 0）執行，發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。**純被動模式**：不發送任何 UDP 廣播、多播或 mDNS 封包。
+- **單元測試（`agent.Tests/`）**：xUnit 測試專案，驗證 CPU 差值、網路速率、GPU 3D 引擎加總與上限、JSON `null` 欄位序列化。
+- **配對 GUI（`agent-gui/`）**：.NET 10 WinForms 原生淺色桌面小工具（`WolAgentGui.exe`），顯示配對 QR Code。
 
 ### 5.2 API（監聽 `0.0.0.0:47800`）
 
 | Method | Path | 驗證 | 說明 |
 |---|---|---|---|
 | `GET` | `/health` | 無 | 回傳 `{ "hostname": "...", "mac": "AA:BB:CC:DD:EE:FF", "uptimeSec": 123 }` |
+| `GET` | `/metrics` | `X-API-Key` | 回傳最新一筆系統效能快照（拿不到的欄位回 `null`） |
 | `POST` | `/power/shutdown` | `X-API-Key` | 執行 `shutdown /s /t 10`（10 秒後關機） |
 | `POST` | `/power/cancel` | `X-API-Key` | 執行 `shutdown /a`（取消已排程的關機） |
 
-- `mac` 自動取自「有預設閘道、狀態為 Up 的實體乙太網路卡」；亦可在 `appsettings.json` 的 `Mac` 欄位手動指定。
-- `install.ps1` 以系統管理員權限將 `WolAgent.exe`（與已發佈的 `WolAgentGui.exe`）安裝至 `C:\Program Files\WolAgent\`、首次安裝自動產生隨機 API Key 寫入 `appsettings.json` 並顯示於畫面、以 `sc.exe` 註冊自動啟動且異常自動重啟的服務、並建立僅限「私人（Private）」網路設定檔的 TCP 47800 防火牆規則。
-- `uninstall.ps1` 停止並移除服務、防火牆規則與安裝目錄。
+### 5.3 `/metrics` 資料來源與按需取樣
+
+| 指標 | 資料來源（全部為 Windows 內建 API／計數器或選用 NVML，無核心驅動） |
+|---|---|
+| CPU 使用率／名稱 | P/Invoke `GetSystemTimes` 兩次取樣差值；登錄檔 `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\ProcessorNameString`（不做 CPU 溫度） |
+| 記憶體 | P/Invoke `GlobalMemoryStatusEx` |
+| 磁碟 | `DriveInfo.GetDrives()`，僅列 `DriveType.Fixed` 且 `IsReady` |
+| 網路 | `NetworkMacResolver` 選中的同一張實體網卡，`GetIPStatistics()` 兩次取樣差值 |
+| GPU 名稱與 VRAM 總量 | DXGI 64-bit `CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1`（避免 WMI `AdapterRAM` 4GB 溢位；Registry 64-bit `qwMemorySize` 備援） |
+| GPU 使用率與 VRAM 已用 | PDH 英文效能計數器 `\GPU Engine(*engtype_3D)\Utilization Percentage`（加總並上限 100）與 `\GPU Adapter Memory(*)\Dedicated Usage` |
+| GPU 溫度 | 僅偵測到 NVIDIA 時動態載入 `nvml.dll`（`nvmlInit_v2` / `nvmlDeviceGetHandleByIndex_v2` / `nvmlDeviceGetTemperature`），失敗回 `null` |
+| 開機時間 | `Environment.TickCount64 / 1000` |
+
+- **按需取樣**：背景服務每秒取樣一次寫入記憶體；若 30 秒內未收到 `/metrics` 請求即暫停取樣。暫停後收到新請求會立即喚醒並等待第一筆有效快照（最多 1.5 秒）後回傳。
+- **錯誤隔離與節流**：每個資料來源各自 `try/catch`，單一失敗僅讓該欄位為 `null`，同一來源錯誤每 5 分鐘最多寫入一次 EventLog。
 
 ---
 
@@ -192,13 +190,13 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 
 ---
 
-## 7. 開發階段
+## 7. 開發進度
 
 | 階段 | 內容 |
 |---|---|
 | **Phase 0** | 主機 BIOS / Realtek 網卡 WOL 設定與區網廣播驗證 |
-| **Phase 1（目前範圍）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 掃描 API Key、固定 IP／ARP 解析與除錯顯示）+ Windows Agent 服務 + Windows QR Code GUI |
-| **後續擴充** | 多台主機切換 UI 或其他依需求新增的功能 |
+| **Phase 1（已完成）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 配對、固定 IP／ARP 解析與除錯）+ Windows Agent 服務 + QR Code GUI |
+| **Phase 2（已完成）** | Windows Agent `GET /metrics` 按需背景取樣（CPU／RAM／GPU／磁碟／網路／開機時間）+ Android ONLINE 前景監控儀表板（Canvas 2D 折線圖、直向／橫向免捲動） |
 
 ---
 

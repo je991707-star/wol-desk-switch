@@ -28,11 +28,13 @@ interface HostNetworkClient {
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
     suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
     suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult
+    suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult
     suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult
 
     companion object {
         const val AGENT_PORT = 47800
         const val HEALTH_TIMEOUT_MS = 2_000
+        const val METRICS_TIMEOUT_MS = 2_000
         const val SHUTDOWN_TIMEOUT_MS = 3_000
         const val SUBNET_SCAN_MIN_INTERVAL_MS = 60_000L
     }
@@ -147,6 +149,33 @@ class AndroidHostNetworkClient(
                     ip = ip,
                     reason = e.message?.take(80) ?: e::class.java.simpleName,
                 )
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+    override suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult =
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/metrics")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = HostNetworkClient.METRICS_TIMEOUT_MS
+                    readTimeout = HostNetworkClient.METRICS_TIMEOUT_MS
+                    useCaches = false
+                    setRequestProperty("X-API-Key", apiKey)
+                }
+                when (val code = connection.responseCode) {
+                    HttpURLConnection.HTTP_OK -> {
+                        val body = connection.inputStream.bufferedReader().use { it.readText() }
+                        MetricsFetchResult.Success(AgentMetricsParser.parse(body))
+                    }
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> MetricsFetchResult.Unauthorized
+                    else -> MetricsFetchResult.Failure("HTTP $code")
+                }
+            } catch (e: Exception) {
+                MetricsFetchResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
             } finally {
                 connection?.disconnect()
             }

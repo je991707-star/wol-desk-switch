@@ -39,17 +39,42 @@ public static class NetworkMacResolver
             }
         }
 
-        var physicalNic = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(IsCandidatePhysicalEthernet)
-            .OrderByDescending(HasNonZeroIpv4Gateway)
-            .FirstOrDefault();
-
+        var physicalNic = ResolveAdapter(configuredMac: null);
         if (physicalNic is null)
         {
             return string.Empty;
         }
 
         return FormatBytes(physicalNic.GetPhysicalAddress().GetAddressBytes());
+    }
+
+    /// <summary>
+    /// Resolves the physical Ethernet NetworkInterface matching configuredMac (if given)
+    /// or the primary Up physical Ethernet adapter with an IPv4 default gateway.
+    /// </summary>
+    public static NetworkInterface? ResolveAdapter(string? configuredMac)
+    {
+        var all = NetworkInterface.GetAllNetworkInterfaces();
+
+        if (!string.IsNullOrWhiteSpace(configuredMac))
+        {
+            var normalized = NormalizeMac(configuredMac);
+            if (normalized is not null)
+            {
+                var matched = all.FirstOrDefault(nic =>
+                    nic.OperationalStatus == OperationalStatus.Up &&
+                    string.Equals(FormatBytes(nic.GetPhysicalAddress().GetAddressBytes()), normalized, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
+                {
+                    return matched;
+                }
+            }
+        }
+
+        return all
+            .Where(IsCandidatePhysicalEthernet)
+            .OrderByDescending(HasNonZeroIpv4Gateway)
+            .FirstOrDefault();
     }
 
     public static string? NormalizeMac(string input)
@@ -108,6 +133,7 @@ public static class NetworkMacResolver
 
     private static string FormatBytes(byte[] bytes)
     {
+        if (bytes.Length != 6) return string.Empty;
         return string.Join(":", bytes.Select(b => b.ToString("X2")));
     }
 }
