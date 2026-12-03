@@ -168,4 +168,58 @@ class HostStateMachineTest {
         val reset = HostStateMachine.reduce(online, HostEvent.HostConfigChanged)
         assertEquals(HostMachineState(), reset)
     }
+
+    @Test
+    fun bootingEntersWaitingLoginOnPingThenOnlineOnHealth() {
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.PowerButtonPressed(nowMs = 1_000L),
+        )
+        assertEquals(HostStatus.BOOTING, state.status)
+
+        // Windows booted to login screen -> ping responds while /health fails
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.PingSucceeded(ip = "192.168.1.109", nowMs = 20_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+        assertEquals("192.168.1.109", state.resolvedIp)
+        assertNull(state.transitionStartedAtMs)
+        assertNull(state.errorMessage)
+
+        // User logs in -> /health returns 200 OK -> ONLINE
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 40_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.ONLINE, state.status)
+    }
+
+    @Test
+    fun waitingLoginReturnsToOffAfterThreeFailuresAndOnlineFallsBackToWaitingLogin() {
+        // OFF detects PC already at login screen via ping
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.PingSucceeded(ip = "192.168.1.109", nowMs = 5_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+
+        // 3 consecutive full failures -> OFF
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 10_000L, bootTimeoutSec = 120))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 15_000L, bootTimeoutSec = 120))
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 20_000L, bootTimeoutSec = 120))
+        assertEquals(HostStatus.OFF, state.status)
+
+        // ONLINE + 3 consecutive health failures while ping still succeeds -> WAITING_LOGIN
+        state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.109", nowMs = 30_000L, shutdownTimeoutSec = 120),
+        )
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.109", 35_000L, 120))
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.109", 40_000L, 120))
+        assertEquals(HostStatus.ONLINE, state.status)
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.109", 45_000L, 120))
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+    }
 }

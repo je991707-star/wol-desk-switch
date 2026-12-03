@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
             errorMessage = state.machine.errorMessage ?: state.wolErrorMessage,
             resolvedIp = state.machine.resolvedIp ?: state.host.cachedIp,
             resolvedIpDisplay = state.resolvedIpDisplay,
+            lastPingText = state.lastPingText,
             lastHealthResultText = state.lastHealthResultText,
         )
         val encoded = json.encodeToString(dto)
@@ -301,6 +302,7 @@ private data class JsAppState(
     val errorMessage: String?,
     val resolvedIp: String?,
     val resolvedIpDisplay: String,
+    val lastPingText: String,
     val lastHealthResultText: String,
 )
 

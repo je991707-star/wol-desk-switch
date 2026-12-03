@@ -12,6 +12,7 @@ import com.wol.app.network.HealthCheckResult
 import com.wol.app.network.HostNetworkClient
 import com.wol.app.network.MetricsFetchResult
 import com.wol.app.network.NetworkMath
+import com.wol.app.network.PingResult
 import com.wol.app.network.ShutdownResult
 import com.wol.app.state.HostEvent
 import com.wol.app.state.HostMachineState
@@ -38,6 +39,7 @@ data class HostUiState(
     val isSettingsOpen: Boolean = false,
     val transitionElapsedSec: Int = 0,
     val wolErrorMessage: String? = null,
+    val lastPingText: String = "尚未探測",
     val lastHealthResultText: String = "尚未探測",
     val isLoaded: Boolean = false,
 ) {
@@ -333,14 +335,18 @@ class HostViewModel(
                     val outcome = pollAgentHealth(snapshot.host)
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
-                        val event = if (outcome.onlineIp != null) {
-                            HostEvent.HealthSucceeded(
+                        val event = when {
+                            outcome.onlineIp != null -> HostEvent.HealthSucceeded(
                                 ip = outcome.onlineIp,
                                 nowMs = now,
                                 shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
                             )
-                        } else {
-                            HostEvent.HealthFailed(
+                            outcome.pingReachableIp != null -> HostEvent.PingSucceeded(
+                                ip = outcome.pingReachableIp,
+                                nowMs = now,
+                                shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                            )
+                            else -> HostEvent.HealthFailed(
                                 nowMs = now,
                                 bootTimeoutSec = current.host.bootTimeoutSec,
                             )
@@ -348,8 +354,17 @@ class HostViewModel(
                         val nextMachine = HostStateMachine.reduce(current.machine, event)
                         current.copy(
                             machine = nextMachine,
-                            lastHealthResultText = formatHealthSummary(now, outcome.summary),
-                            wolErrorMessage = if (nextMachine.status == HostStatus.ONLINE) null else current.wolErrorMessage,
+                            lastPingText = outcome.pingSummary?.let { formatTimestamped(now, it) }
+                                ?: current.lastPingText,
+                            lastHealthResultText = formatTimestamped(now, outcome.summary),
+                            wolErrorMessage = if (
+                                nextMachine.status == HostStatus.ONLINE ||
+                                nextMachine.status == HostStatus.WAITING_LOGIN
+                            ) {
+                                null
+                            } else {
+                                current.wolErrorMessage
+                            },
                         )
                     }
                     syncMetricsPolling()
@@ -430,11 +445,11 @@ class HostViewModel(
         if (NetworkMath.isValidIpv4(fixedIp)) {
             return when (val res = networkClient.checkAgentHealth(fixedIp, host.mac)) {
                 is HealthCheckResult.Online ->
-                    HealthPollOutcome(res.ip, "200 OK")
+                    HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 is HealthCheckResult.MacMismatch ->
-                    HealthPollOutcome(null, "MAC 不符")
+                    HealthPollOutcome(summary = "MAC 不符")
                 is HealthCheckResult.Failure ->
-                    HealthPollOutcome(null, "連線失敗")
+                    probePingFallback(fixedIp, "連線失敗")
             }
         }
 
@@ -445,7 +460,7 @@ class HostViewModel(
         if (cachedIp != null) {
             when (val res = networkClient.checkAgentHealth(cachedIp, host.mac)) {
                 is HealthCheckResult.Online -> {
-                    return HealthPollOutcome(res.ip, "200 OK")
+                    return HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 }
                 is HealthCheckResult.MacMismatch -> {
                     settingsRepository.updateCachedIp(host.id, null)
@@ -460,8 +475,10 @@ class HostViewModel(
 
         val discoveredIp = networkClient.resolveIpByMac(host.mac, System.currentTimeMillis())
         if (discoveredIp == null) {
+            if (cachedIp != null && !clearedDueToMismatch) {
+                return probePingFallback(cachedIp, firstFailureSummary ?: "連線失敗")
+            }
             return HealthPollOutcome(
-                onlineIp = null,
                 summary = firstFailureSummary ?: "找不到 IP",
             )
         }
@@ -470,30 +487,50 @@ class HostViewModel(
             settingsRepository.updateCachedIp(host.id, discoveredIp)
             return when (val res = networkClient.checkAgentHealth(discoveredIp, host.mac)) {
                 is HealthCheckResult.Online ->
-                    HealthPollOutcome(res.ip, "200 OK")
+                    HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 is HealthCheckResult.MacMismatch -> {
                     settingsRepository.updateCachedIp(host.id, null)
-                    HealthPollOutcome(null, "MAC 不符")
+                    HealthPollOutcome(summary = "MAC 不符")
                 }
                 is HealthCheckResult.Failure ->
-                    HealthPollOutcome(null, "連線失敗")
+                    probePingFallback(discoveredIp, "連線失敗")
             }
         }
 
-        return HealthPollOutcome(
-            onlineIp = null,
-            summary = firstFailureSummary ?: "連線失敗",
-        )
+        return probePingFallback(discoveredIp, firstFailureSummary ?: "連線失敗")
     }
 
-    private fun formatHealthSummary(nowMs: Long, summary: String): String {
+    private suspend fun probePingFallback(ip: String, healthSummary: String): HealthPollOutcome {
+        return when (val ping = networkClient.pingHost(ip)) {
+            is PingResult.Reachable -> {
+                val pingDesc = when (val rtt = ping.rttMs) {
+                    null -> "回應正常"
+                    0 -> "< 1 ms"
+                    else -> "$rtt ms"
+                }
+                HealthPollOutcome(
+                    pingReachableIp = ping.ip,
+                    summary = healthSummary,
+                    pingSummary = pingDesc,
+                )
+            }
+            is PingResult.Unreachable -> HealthPollOutcome(
+                summary = healthSummary,
+                pingSummary = "無回應",
+            )
+        }
+    }
+
+    private fun formatTimestamped(nowMs: Long, summary: String): String {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(nowMs))
         return "[$time] $summary"
     }
 
     private data class HealthPollOutcome(
-        val onlineIp: String?,
+        val onlineIp: String? = null,
+        val pingReachableIp: String? = null,
         val summary: String,
+        val pingSummary: String? = null,
     )
 
     companion object {

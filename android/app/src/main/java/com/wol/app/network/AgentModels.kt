@@ -95,3 +95,18 @@ sealed interface MetricsFetchResult {
     data object Unauthorized : MetricsFetchResult
     data class Failure(val reason: String) : MetricsFetchResult
 }
+
+sealed interface PingResult {
+    data class Reachable(val ip: String, val rttMs: Int?) : PingResult
+    data class Unreachable(val ip: String) : PingResult
+}
+
+object PingOutputParser {
+    private val timeRegex = Regex("""time\s*[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms""", RegexOption.IGNORE_CASE)
+
+    fun parseRttMs(output: String): Int? {
+        val match = timeRegex.find(output) ?: return null
+        val value = match.groupValues.getOrNull(1)?.toDoubleOrNull() ?: return null
+        return kotlin.math.round(value).toInt().coerceAtLeast(0)
+    }
+}

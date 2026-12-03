@@ -28,6 +28,7 @@ interface HostNetworkClient {
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
     suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
     suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult
+    suspend fun pingHost(ip: String, timeoutSec: Int = 1): PingResult
     suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult
     suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult
 
@@ -154,6 +155,35 @@ class AndroidHostNetworkClient(
             }
         }
 
+    override suspend fun pingHost(ip: String, timeoutSec: Int): PingResult =
+        withContext(Dispatchers.IO) {
+            if (!NetworkMath.isValidIpv4(ip)) {
+                return@withContext PingResult.Unreachable(ip)
+            }
+            val sec = timeoutSec.coerceIn(1, 5)
+            val pingBin = if (File(ANDROID_PING_BIN).exists()) ANDROID_PING_BIN else "ping"
+            var process: Process? = null
+            try {
+                process = ProcessBuilder(pingBin, "-c", "1", "-W", sec.toString(), ip)
+                    .redirectErrorStream(true)
+                    .start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val exitCode = process.waitFor()
+                if (exitCode == 0) {
+                    PingResult.Reachable(
+                        ip = ip,
+                        rttMs = PingOutputParser.parseRttMs(output),
+                    )
+                } else {
+                    PingResult.Unreachable(ip)
+                }
+            } catch (_: Exception) {
+                PingResult.Unreachable(ip)
+            } finally {
+                process?.destroy()
+            }
+        }
+
     override suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
@@ -276,6 +306,7 @@ class AndroidHostNetworkClient(
 
     companion object {
         private const val ARP_TABLE_PATH = "/proc/net/arp"
+        private const val ANDROID_PING_BIN = "/system/bin/ping"
         private const val SUBNET_SCAN_UDP_PORT = 47899
         private const val ARP_SETTLE_DELAY_MS = 350L
     }

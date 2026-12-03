@@ -3,6 +3,7 @@ package com.wol.app.state
 enum class HostStatus {
     OFF,
     BOOTING,
+    WAITING_LOGIN,
     ONLINE,
     SHUTTING_DOWN,
 }
@@ -20,6 +21,7 @@ sealed interface HostEvent {
     data class ShutdownRequested(val nowMs: Long) : HostEvent
     data class ShutdownRequestFailed(val errorMessage: String) : HostEvent
     data class HealthSucceeded(val ip: String, val nowMs: Long, val shutdownTimeoutSec: Int) : HostEvent
+    data class PingSucceeded(val ip: String, val nowMs: Long, val shutdownTimeoutSec: Int) : HostEvent
     data class HealthFailed(val nowMs: Long, val bootTimeoutSec: Int) : HostEvent
     data class TimeoutTick(val nowMs: Long, val bootTimeoutSec: Int, val shutdownTimeoutSec: Int) : HostEvent
     data object HostConfigChanged : HostEvent
@@ -27,7 +29,7 @@ sealed interface HostEvent {
 
 /**
  * Pure Kotlin state machine reducer for host power lifecycle:
- * OFF / BOOTING / ONLINE / SHUTTING_DOWN.
+ * OFF / BOOTING / WAITING_LOGIN / ONLINE / SHUTTING_DOWN.
  */
 object HostStateMachine {
     const val POLL_INTERVAL_MS = 5_000L
@@ -76,7 +78,7 @@ object HostStateMachine {
 
             is HostEvent.HealthSucceeded -> {
                 when (state.status) {
-                    HostStatus.OFF, HostStatus.BOOTING -> state.copy(
+                    HostStatus.OFF, HostStatus.BOOTING, HostStatus.WAITING_LOGIN -> state.copy(
                         status = HostStatus.ONLINE,
                         transitionStartedAtMs = null,
                         consecutiveFailures = 0,
@@ -110,6 +112,60 @@ object HostStateMachine {
                 }
             }
 
+            is HostEvent.PingSucceeded -> {
+                when (state.status) {
+                    HostStatus.OFF, HostStatus.BOOTING -> state.copy(
+                        status = HostStatus.WAITING_LOGIN,
+                        transitionStartedAtMs = null,
+                        consecutiveFailures = 0,
+                        errorMessage = null,
+                        resolvedIp = event.ip,
+                    )
+
+                    HostStatus.WAITING_LOGIN -> state.copy(
+                        consecutiveFailures = 0,
+                        resolvedIp = event.ip,
+                    )
+
+                    HostStatus.ONLINE -> {
+                        val failures = state.consecutiveFailures + 1
+                        if (failures >= MAX_CONSECUTIVE_FAILURES) {
+                            state.copy(
+                                status = HostStatus.WAITING_LOGIN,
+                                transitionStartedAtMs = null,
+                                consecutiveFailures = 0,
+                                errorMessage = null,
+                                resolvedIp = event.ip,
+                            )
+                        } else {
+                            state.copy(
+                                consecutiveFailures = failures,
+                                resolvedIp = event.ip,
+                            )
+                        }
+                    }
+
+                    HostStatus.SHUTTING_DOWN -> {
+                        val startedAt = state.transitionStartedAtMs ?: event.nowMs
+                        val timeoutMs = event.shutdownTimeoutSec.coerceAtLeast(1) * 1_000L
+                        if (event.nowMs - startedAt >= timeoutMs) {
+                            state.copy(
+                                status = HostStatus.WAITING_LOGIN,
+                                transitionStartedAtMs = null,
+                                consecutiveFailures = 0,
+                                errorMessage = SHUTDOWN_FAILED_MESSAGE,
+                                resolvedIp = event.ip,
+                            )
+                        } else {
+                            state.copy(
+                                consecutiveFailures = 0,
+                                resolvedIp = event.ip,
+                            )
+                        }
+                    }
+                }
+            }
+
             is HostEvent.HealthFailed -> {
                 when (state.status) {
                     HostStatus.OFF -> state
@@ -120,7 +176,7 @@ object HostStateMachine {
                         bootTimeoutSec = event.bootTimeoutSec,
                     )
 
-                    HostStatus.ONLINE, HostStatus.SHUTTING_DOWN -> {
+                    HostStatus.WAITING_LOGIN, HostStatus.ONLINE, HostStatus.SHUTTING_DOWN -> {
                         val failures = state.consecutiveFailures + 1
                         if (failures >= MAX_CONSECUTIVE_FAILURES) {
                             state.copy(
@@ -145,8 +201,6 @@ object HostStateMachine {
                     )
 
                     HostStatus.SHUTTING_DOWN -> {
-                        // Only return to ONLINE on shutdown timeout if host is still responding
-                        // (consecutiveFailures == 0); otherwise let the pending health checks finish.
                         val startedAt = state.transitionStartedAtMs ?: event.nowMs
                         val timeoutMs = event.shutdownTimeoutSec.coerceAtLeast(1) * 1_000L
                         if (event.nowMs - startedAt >= timeoutMs && state.consecutiveFailures == 0) {
@@ -161,7 +215,7 @@ object HostStateMachine {
                         }
                     }
 
-                    HostStatus.OFF, HostStatus.ONLINE -> state
+                    HostStatus.OFF, HostStatus.WAITING_LOGIN, HostStatus.ONLINE -> state
                 }
             }
         }
