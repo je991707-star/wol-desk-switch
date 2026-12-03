@@ -17,3 +17,23 @@ agent/wolagent
 
 .DS_Store
 Thumbs.db
+
+# Secret scan reports & local editor/credential files
+gitleaks-report.json
+.idea/
+.vscode/
+.env
+.env.*
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Local agent config files (rooted paths only; never ignore global test fixtures)
+/agent/config.json
+/agent/appsettings.json
+
+# Design tool raw exports
+docs/design/stitch/
