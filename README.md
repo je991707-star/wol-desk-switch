@@ -67,7 +67,7 @@ Wake-on-LAN 需要主機板 BIOS 與 Windows 網卡設定同時就緒：
    - 網卡進階屬性啟用 `Wake on Magic Packet`（與關機喚醒選項如 `Shutdown Wake-On-Lan`／`PME`）、停用節能乙太網路（EEE／Green Ethernet）。
    - Windows 目前網路設定檔設為「私人網路」，以讓 WolAgent 防火牆規則生效。
 3. **內建「WOL 檢查」工具**：
-   - Windows 版 WolAgent 已於本機配對頁面（`http://127.0.0.1:47802/pair#diagnostics`，亦可從系統匣右鍵點選「WOL 檢查」）內建 12 項唯讀診斷，啟動時會自動檢查一次並在系統匣提示異常項數。
+   - Windows 版 WolAgent 已於本機兩欄式配對頁面右側（`http://127.0.0.1:47802/pair#diagnostics`，亦可從系統匣右鍵點選「WOL 檢查」）內建 12 項唯讀分組診斷（Windows 電源／網路卡／網路／硬體），全通過組自動收合、異常組自動展開，啟動時會檢查一次並在系統匣提示異常項數。
    - 針對可自動調整的 Windows／網卡／網路設定檔／防火牆項目，頁面提供「修正」與「全部修正」按鈕，點擊後會透過 Windows UAC 單次提權完成修正。
 
 ---
