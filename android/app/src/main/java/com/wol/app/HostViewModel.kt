@@ -430,11 +430,11 @@ class HostViewModel(
         if (NetworkMath.isValidIpv4(fixedIp)) {
             return when (val res = networkClient.checkAgentHealth(fixedIp, host.mac)) {
                 is HealthCheckResult.Online ->
-                    HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                    HealthPollOutcome(res.ip, "200 OK")
                 is HealthCheckResult.MacMismatch ->
-                    HealthPollOutcome(null, "MAC 不符 (${res.ip} 回報 ${res.reportedMac})")
+                    HealthPollOutcome(null, "MAC 不符")
                 is HealthCheckResult.Failure ->
-                    HealthPollOutcome(null, "連線失敗 (${res.ip}: ${res.reason})")
+                    HealthPollOutcome(null, "連線失敗")
             }
         }
 
@@ -445,15 +445,15 @@ class HostViewModel(
         if (cachedIp != null) {
             when (val res = networkClient.checkAgentHealth(cachedIp, host.mac)) {
                 is HealthCheckResult.Online -> {
-                    return HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                    return HealthPollOutcome(res.ip, "200 OK")
                 }
                 is HealthCheckResult.MacMismatch -> {
                     settingsRepository.updateCachedIp(host.id, null)
                     clearedDueToMismatch = true
-                    firstFailureSummary = "MAC 不符 (${res.ip} 回報 ${res.reportedMac}，已清快取重查)"
+                    firstFailureSummary = "MAC 不符"
                 }
                 is HealthCheckResult.Failure -> {
-                    firstFailureSummary = "連線失敗 (${res.ip}: ${res.reason})"
+                    firstFailureSummary = "連線失敗"
                 }
             }
         }
@@ -462,7 +462,7 @@ class HostViewModel(
         if (discoveredIp == null) {
             return HealthPollOutcome(
                 onlineIp = null,
-                summary = firstFailureSummary ?: "ARP 找不到對應 MAC 的 IP",
+                summary = firstFailureSummary ?: "找不到 IP",
             )
         }
 
@@ -470,19 +470,19 @@ class HostViewModel(
             settingsRepository.updateCachedIp(host.id, discoveredIp)
             return when (val res = networkClient.checkAgentHealth(discoveredIp, host.mac)) {
                 is HealthCheckResult.Online ->
-                    HealthPollOutcome(res.ip, "200 OK (MAC 相符, ${res.ip}, ${res.hostname})")
+                    HealthPollOutcome(res.ip, "200 OK")
                 is HealthCheckResult.MacMismatch -> {
                     settingsRepository.updateCachedIp(host.id, null)
-                    HealthPollOutcome(null, "MAC 不符 (${res.ip} 回報 ${res.reportedMac})")
+                    HealthPollOutcome(null, "MAC 不符")
                 }
                 is HealthCheckResult.Failure ->
-                    HealthPollOutcome(null, "連線失敗 (${res.ip}: ${res.reason})")
+                    HealthPollOutcome(null, "連線失敗")
             }
         }
 
         return HealthPollOutcome(
             onlineIp = null,
-            summary = firstFailureSummary ?: "連線失敗 ($discoveredIp)",
+            summary = firstFailureSummary ?: "連線失敗",
         )
     }
 
