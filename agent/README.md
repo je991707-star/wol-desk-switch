@@ -24,67 +24,88 @@
 
 ---
 
-## 2. 安裝 Go 與建置
+## 2. 安裝與解除安裝（Windows 安裝檔）
 
-1. 安裝目前穩定版 Go（建議 Go 1.24+，可從 [go.dev/dl](https://go.dev/dl/) 下載）。
-2. （選用）若修改了 `assets/icons/*.svg`，先執行轉換腳本產生多尺寸系統匣 `.ico`／`.png` 與執行檔圖示，再執行 `go-winres` 重新產生 `.syso`：
-   ```powershell
-   node .\scripts\generate-icons.mjs
-   go run github.com/tc-hib/go-winres@latest make --in cmd/wolagent/winres/winres.json --out cmd/wolagent/rsrc
-   ```
-3. 執行單元測試與建置 Windows 無主控台單一執行檔：
-   ```powershell
-   cd agent
-   go test ./...
-   $env:GOOS = "windows"; $env:GOARCH = "amd64"
-   go build -ldflags "-H=windowsgui -s -w" -o dist\wolagent.exe ./cmd/wolagent
-   ```
-4. 跨平台編譯檢查：
-   ```powershell
-   $env:GOOS = "linux"; $env:GOARCH = "amd64"; go build ./...
-   $env:GOOS = "darwin"; $env:GOARCH = "arm64"; go vet ./internal/api ./internal/metrics ./internal/power ./internal/netinfo ./internal/config ./internal/pairing ./internal/autostart
-   ```
+### 安裝或升級（全新安裝／從舊版 .NET 或 Go 版升級）
+1. 執行 **`dist\WolAgent-Setup-<版本>.exe`**（需系統管理員權限）。
+2. 安裝精靈（繁體中文）會依序自動完成：
+   - 若 `wolagent.exe` 正在執行，先執行 `--quit` 通知優雅結束（逾時 10 秒強制結束）。
+   - 執行 `--cleanup-legacy` 停止並刪除舊版 `.NET` `WolAgent` Windows 服務、舊行程、舊自動啟動項目與舊執行檔。
+   - 安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`。
+   - 執行 `--init-config` 建立 `C:\ProgramData\WolAgent\config.json`（已存在則保留 API Key；若有舊版 `appsettings.json` 則自動遷移 `ApiKey`/`Token` 與 `Mac` 後再刪除舊檔，手機無須重新配對）。
+   - 執行 `--firewall add` 建立兩條**僅限私人（Private）網路**的自訂防火牆規則：
+     - `WolAgent HTTP (TCP 47800)`
+     - `WolAgent Ping (ICMPv4 Echo)`（ICMPv4 type 8）
+   - 寫入 `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\WolAgent` 並建立開始功能表捷徑「WolAgent」。
+3. 完成頁預設勾選「立即啟動 WolAgent」（以目前非系統管理員使用者身分啟動）；**首次安裝**時會自動在瀏覽器開啟 `http://127.0.0.1:47802/pair` 方便立刻配對。
 
----
-
-## 3. Windows 安裝、從 .NET 版升級與解除安裝
-
-### 安裝或從舊版 .NET 升級
-以**系統管理員身分**開啟 PowerShell，切到 `agent/` 目錄執行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File ".\scripts\windows\install.ps1"
-```
-
-腳本會自動完成：
-1. 停止並刪除舊版 `.NET` `WolAgent` Windows 服務與 `WolAgent.exe`／`WolAgentGui.exe`、清理舊開機啟動項。
-2. 將舊版 `C:\Program Files\WolAgent\appsettings.json` 的 `ApiKey`（或舊 `Token`）與 `Mac` 自動遷移至 **`C:\ProgramData\WolAgent\config.json`**（手機無須重新配對！）；若為首次安裝則隨機產生新 API Key。
-3. 複製 `wolagent.exe` 到 `C:\Program Files\WolAgent\wolagent.exe`，並寫入 `HKLM\...\Run`。
-4. 建立兩條**僅限私人（Private）網路**的自訂防火牆規則：
-   - `WolAgent HTTP (TCP 47800)`
-   - `WolAgent Ping (ICMPv4 Echo)`（ICMPv4 type 8，讓主機停在登入畫面時手機仍可 ping 通）
-5. 以**目前使用者身分（非系統管理員）** 啟動 `wolagent.exe` 至系統匣。
+> **提醒**：防火牆規則僅允許「私人（Private）」網路設定檔；若目前 Wi-Fi／有線網路被 Windows 設為「公用」，請改為「私人網路」。
 
 ### 解除安裝
-以**系統管理員身分**執行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File ".\scripts\windows\uninstall.ps1"
-```
-
-會結束程式並清除 Run 項目、兩條防火牆規則、`C:\Program Files\WolAgent\` 與 `C:\ProgramData\WolAgent\`。
+從 Windows「設定 → 應用程式」找到 **WolAgent** 執行解除安裝，精靈會自動：
+1. 執行 `wolagent.exe --quit` 結束執行中的程式。
+2. 執行 `wolagent.exe --firewall remove` 移除兩條防火牆規則。
+3. 移除 `Run` 項目、開始功能表捷徑與 `C:\Program Files\WolAgent\`。
+4. 分別詢問是否同時刪除設定（`C:\ProgramData\WolAgent\`，包含 API Key）與日誌（`%LOCALAPPDATA%\WolAgent\logs`）。
 
 ---
 
-## 4. 系統匣操作與日誌位置
+## 3. 建置安裝檔與發佈新版本
 
-- **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），並每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列。
+### 前置工具
+1. **Go**（建議 Go 1.24+，[go.dev/dl](https://go.dev/dl/)）
+2. **Inno Setup 6**（提供 `ISCC.exe`）：
+   ```powershell
+   winget install JRSoftware.InnoSetup
+   ```
+3. **Node.js**（選用，若修改 `assets/icons/*.svg` 時用以重新產生多尺寸 `.ico`／`.png`）
+
+### 一鍵建置安裝檔
+於倉庫或 `agent/` 目錄執行：
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\agent\installer\build-installer.ps1"
+```
+腳本會自動：
+1. 從 git tag 讀取版本號（無 tag 時使用 `0.0.0-dev`）。
+2. 由 `agent/assets/icons/*.svg` 產生多尺寸 `.ico`／`.png` 與安裝程式圖示。
+3. 將版本號與電源圖示嵌入 `wolagent.exe` 資源（`go-winres`）並以 `-ldflags "-X wolagent/internal/version.Version=..."` 編譯。
+4. 執行 `go test -count=1 ./...`。
+5. 呼叫 `ISCC.exe` 編譯 `agent/installer/wolagent.iss`（使用 `agent/installer/languages/ChineseTraditional.isl`，來源為 Inno Setup 官方社群維護庫 [jrsoftware/issrc](https://github.com/jrsoftware/issrc/blob/main/Files/Languages/ChineseTraditional.isl)），輸出至 **`dist/WolAgent-Setup-<版本>.exe`**。
+
+### 發佈新版本流程（打 tag → 建置）
+```powershell
+git tag v1.2.0
+powershell -ExecutionPolicy Bypass -File ".\agent\installer\build-installer.ps1"
+# 輸出：dist\WolAgent-Setup-1.2.0.exe（執行檔版本資訊、啟動日誌、配對頁頁尾與安裝檔版本皆為 1.2.0）
+```
+
+### 跨平台編譯檢查
+```powershell
+cd agent
+go test ./...
+$env:GOOS = "windows"; $env:GOARCH = "amd64"; go build ./...
+$env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
+```
+
+---
+
+## 4. `wolagent.exe` 子指令與系統匣操作
+
+### 維護子指令（不啟動系統匣與 HTTP server，以 exit code 回報結果）
+- `wolagent.exe --init-config`（需系統管理員）：建立／保留 `C:\ProgramData\WolAgent\config.json`，並遷移與清理舊版 `appsettings.json`。
+- `wolagent.exe --cleanup-legacy [installDir]`（需系統管理員）：移除舊版 `.NET` 服務、舊行程、舊自動啟動項與舊執行檔（保留 `appsettings.json` 待 `--init-config` 遷移）。
+- `wolagent.exe --firewall add|remove [exePath]`（需系統管理員）：建立或移除兩條僅限私人網路之防火牆規則（固定名稱，不重複建立）。
+- `wolagent.exe --quit`：透過本機 `POST http://127.0.0.1:47802/quit` 通知執行中的程式正常結束，10 秒內未結束則強制終止。
+- `wolagent.exe --version`：印出目前版本號。
+
+### 系統匣操作與日誌位置
+- **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列。
 - **系統匣右鍵選單**：
   - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（DeskPulse 離線配對頁，含 QR Code、API Key 遮蔽／顯示／複製、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
   - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\WolAgent\logs\`（以 lumberjack 自動輪替，保留 7 天）。
   - **開機時自動啟動**：切換 `HKCU\...\Explorer\StartupApproved\Run`（與工作管理員「啟動應用程式」同步）。
   - **結束**：跳出確認對話框後先優雅關閉 HTTP server 再退出。
-- **重複啟動行為**：若已執行中，再次雙擊 `wolagent.exe` 不會出現第二個系統匣圖示，會直接開啟配對頁面後退出；若 port 47800 被其他程式占用，則會彈出警告提示。
+- **重複啟動行為**：若已執行中，再次開啟 `wolagent.exe` 不會出現第二個系統匣圖示，會直接開啟配對頁面後退出；若 port 47800 被其他程式占用，則跳出警告提示。
 
 ---
 
@@ -96,6 +117,7 @@ powershell -ExecutionPolicy Bypass -File ".\scripts\windows\uninstall.ps1"
 |---|---|---|
 | 關機／取消關機 | `internal/power/power_darwin.go` | `internal/power/power_linux.go` |
 | 開機自動啟動 | `internal/autostart/autostart_darwin.go`（`~/Library/LaunchAgents/`） | `internal/autostart/autostart_linux.go`（`~/.config/autostart/*.desktop`） |
+| 系統維護子指令 | `internal/admin/admin_other.go`（拆 `admin_darwin.go`） | `internal/admin/admin_other.go`（拆 `admin_linux.go`） |
 | GPU 指標（選用） | `internal/metrics/gpu_other.go`（可拆 `gpu_darwin.go`） | `internal/metrics/gpu_other.go`（可拆 `gpu_linux.go`，支援 NVML / sysfs） |
 | 系統確認對話框 | `internal/tray/dialog_other.go`（拆 `dialog_darwin.go`） | `internal/tray/dialog_other.go`（拆 `dialog_linux.go`） |
-| 安裝腳本 | `scripts/darwin/` | `scripts/linux/` |
+| 安裝封裝 | `installer/darwin/` | `installer/linux/` |

@@ -12,6 +12,7 @@ const REPO_DIR = path.resolve(AGENT_DIR, '..');
 const SVG_DIR = path.join(AGENT_DIR, 'assets', 'icons');
 const TRAY_OUT = path.join(AGENT_DIR, 'internal', 'tray', 'assets');
 const WINRES_OUT = path.join(AGENT_DIR, 'cmd', 'wolagent', 'winres');
+const INSTALLER_OUT = path.join(AGENT_DIR, 'installer');
 const PREVIEW_OUT = path.join(REPO_DIR, 'docs', 'design', 'compare-windows');
 
 const TRAY_SIZES = [16, 20, 24, 32, 48];
@@ -32,6 +33,7 @@ if (!CHROME_PATH) {
 
 fs.mkdirSync(TRAY_OUT, { recursive: true });
 fs.mkdirSync(WINRES_OUT, { recursive: true });
+fs.mkdirSync(INSTALLER_OUT, { recursive: true });
 fs.mkdirSync(PREVIEW_OUT, { recursive: true });
 
 // Pack PNG frames into a standard multi-resolution Windows ICO container.
@@ -184,7 +186,8 @@ try {
     renderedPngs.app[size] = png;
   }
   fs.writeFileSync(path.join(WINRES_OUT, 'icon.png'), renderedPngs.app[256]);
-  console.log('Generated winres/icon.png (256px)');
+  fs.writeFileSync(path.join(INSTALLER_OUT, 'wolagent-setup.ico'), packIco(appFrames));
+  console.log(`Generated winres/icon.png (256px) + installer/wolagent-setup.ico (${APP_SIZES.join(',')}px)`);
 
   // Remove obsolete legacy tray assets if present
   for (const oldFile of ['icon_ok.ico', 'icon_err.ico', 'icon_ok.png', 'icon_err.png']) {

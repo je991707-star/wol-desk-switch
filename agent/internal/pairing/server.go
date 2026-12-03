@@ -10,14 +10,18 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
+
+	"wolagent/internal/version"
 )
 
 const (
 	ListenAddr = "127.0.0.1:47802"
 	PairURL    = "http://127.0.0.1:47802/pair"
+	QuitURL    = "http://127.0.0.1:47802/quit"
 )
 
 //go:embed assets/pair.html assets/pair.css assets/pair.js
@@ -51,6 +55,7 @@ type pageData struct {
 	APIRunning bool
 	Port       int
 	Error      string
+	Version    string
 }
 
 type Server struct {
@@ -58,7 +63,16 @@ type Server struct {
 	logger *slog.Logger
 }
 
-func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, logger *slog.Logger) http.Handler {
+func isLoopbackRemote(remoteAddr string) bool {
+	host := strings.TrimSpace(remoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, onQuit func(), logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -86,6 +100,7 @@ func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, logger
 			APIRunning: st.APIRunning,
 			Port:       st.Port,
 			Error:      st.Error,
+			Version:    version.Clean(version.Version),
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -113,6 +128,21 @@ func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, logger
 		enc := json.NewEncoder(w)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(st)
+	})
+	mux.HandleFunc("POST /quit", func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRemote(r.RemoteAddr) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"quitting"}` + "\n"))
+		if onQuit != nil {
+			go func() {
+				time.Sleep(50 * time.Millisecond)
+				onQuit()
+			}()
+		}
 	})
 	mux.HandleFunc("GET /qr.png", func(w http.ResponseWriter, r *http.Request) {
 		info := infoProvider()
@@ -142,7 +172,7 @@ func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, logger
 	return mux
 }
 
-func NewServer(infoProvider InfoProvider, statusProvider StatusProvider, logger *slog.Logger) *Server {
+func NewServer(infoProvider InfoProvider, statusProvider StatusProvider, onQuit func(), logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -150,7 +180,7 @@ func NewServer(infoProvider InfoProvider, statusProvider StatusProvider, logger 
 	return &Server{
 		srv: &http.Server{
 			Addr:              ListenAddr,
-			Handler:           NewHandler(infoProvider, statusProvider, logger),
+			Handler:           NewHandler(infoProvider, statusProvider, onQuit, logger),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		logger: logger,

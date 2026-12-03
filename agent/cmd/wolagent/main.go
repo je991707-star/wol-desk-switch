@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
 	"gopkg.in/natefinch/lumberjack.v2"
 
+	"wolagent/internal/admin"
 	"wolagent/internal/api"
 	"wolagent/internal/config"
 	"wolagent/internal/metrics"
@@ -23,6 +25,7 @@ import (
 	"wolagent/internal/pairing"
 	"wolagent/internal/power"
 	"wolagent/internal/tray"
+	"wolagent/internal/version"
 )
 
 func main() {
@@ -41,6 +44,15 @@ func main() {
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
+
+	// Handle one-shot CLI subcommands before starting HTTP servers or system tray.
+	if handled, exitCode := dispatchSubcommand(os.Args[1:], logger); handled {
+		_ = logWriter.Close()
+		os.Exit(exitCode)
+	}
+
+	openPairOnStart := hasFlag(os.Args[1:], "--open-pair")
+	logger.Info("WolAgent starting", "version", version.Clean(version.Version), "pid", os.Getpid())
 
 	cfgPath := config.DefaultConfigPath()
 	cfg, migrated, err := config.LoadOrInit(cfgPath, config.LegacyAppSettingsPath())
@@ -116,7 +128,22 @@ func main() {
 		}
 	}()
 
-	pairServer := pairing.NewServer(
+	var pairServer *pairing.Server
+	var shutdownOnce sync.Once
+	shutdownAll := func() {
+		shutdownOnce.Do(func() {
+			logger.Info("shutting down servers")
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer shutCancel()
+			_ = apiServer.Shutdown(shutCtx)
+			if pairServer != nil {
+				_ = pairServer.Shutdown(shutCtx)
+			}
+			cancel()
+		})
+	}
+
+	pairServer = pairing.NewServer(
 		func() pairing.Info {
 			return pairing.Info{
 				APIKey:   cfg.APIKey,
@@ -144,6 +171,11 @@ func main() {
 				LastPhoneIP:   lastIP,
 			}
 		},
+		func() {
+			logger.Info("received loopback /quit request; shutting down")
+			shutdownAll()
+			tray.Quit()
+		},
 		logger,
 	)
 
@@ -153,18 +185,11 @@ func main() {
 		initialErr = fmt.Sprintf("配對頁 47802 啟動失敗：%v", pErr)
 	} else {
 		logger.Info("pairing server listening", "addr", pairing.ListenAddr)
-	}
-
-	var shutdownOnce sync.Once
-	shutdownAll := func() {
-		shutdownOnce.Do(func() {
-			logger.Info("shutting down servers")
-			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer shutCancel()
-			_ = apiServer.Shutdown(shutCtx)
-			_ = pairServer.Shutdown(shutCtx)
-			cancel()
-		})
+		if openPairOnStart {
+			if oErr := tray.OpenURL(pairing.PairURL); oErr != nil {
+				logger.Warn("failed to auto-open pairing page on first install", "err", oErr)
+			}
+		}
 	}
 
 	tray.Run(tray.Options{
@@ -176,6 +201,89 @@ func main() {
 		Logger:       logger,
 	})
 	shutdownAll()
+}
+
+func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
+	if len(args) == 0 {
+		return false, 0
+	}
+
+	cmd := strings.ToLower(strings.TrimSpace(args[0]))
+	switch cmd {
+	case "--open-pair":
+		// Runtime flag (not a one-shot subcommand); continue normal startup.
+		return false, 0
+
+	case "--version":
+		fmt.Println(version.Clean(version.Version))
+		return true, 0
+
+	case "--init-config":
+		logger.Info("running subcommand", "cmd", "--init-config", "version", version.Clean(version.Version))
+		if err := admin.RunInitConfig(logger); err != nil {
+			logger.Error("subcommand --init-config failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--cleanup-legacy":
+		installDir := ""
+		if len(args) >= 2 && !strings.HasPrefix(args[1], "-") {
+			installDir = args[1]
+		}
+		logger.Info("running subcommand", "cmd", "--cleanup-legacy", "installDir", installDir)
+		if err := admin.RunCleanupLegacy(installDir, logger); err != nil {
+			logger.Error("subcommand --cleanup-legacy failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--firewall":
+		if len(args) < 2 {
+			err := errors.New("用法：wolagent.exe --firewall <add|remove>")
+			logger.Error("subcommand --firewall failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		action := strings.ToLower(strings.TrimSpace(args[1]))
+		programPath := ""
+		if len(args) >= 3 && !strings.HasPrefix(args[2], "-") {
+			programPath = args[2]
+		}
+		logger.Info("running subcommand", "cmd", "--firewall", "action", action, "program", programPath)
+		if err := admin.RunFirewall(action, programPath, logger); err != nil {
+			logger.Error("subcommand --firewall failed", "action", action, "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--quit":
+		logger.Info("running subcommand", "cmd", "--quit")
+		if err := admin.RunQuit(pairing.QuitURL, logger); err != nil {
+			logger.Error("subcommand --quit failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	default:
+		err := fmt.Errorf("未知的指令參數：%s", args[0])
+		logger.Error("unknown CLI argument", "arg", args[0])
+		fmt.Fprintln(os.Stderr, err)
+		return true, 1
+	}
+}
+
+func hasFlag(args []string, target string) bool {
+	for _, a := range args {
+		if strings.EqualFold(strings.TrimSpace(a), target) {
+			return true
+		}
+	}
+	return false
 }
 
 func handlePortInUse(port int, logger *slog.Logger) {

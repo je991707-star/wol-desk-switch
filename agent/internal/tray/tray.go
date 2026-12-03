@@ -184,3 +184,8 @@ func SetErrorState(reason string) {
 	applyIconAndTooltipLocked()
 	stateMu.Unlock()
 }
+
+// Quit stops the system tray event loop cleanly.
+func Quit() {
+	systray.Quit()
+}

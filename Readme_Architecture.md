@@ -59,10 +59,12 @@
 ### 模組與入口
 - `agent/go.mod`、`agent/go.sum`：Go module 與依賴鎖定（`fyne.io/systray`、`gopsutil/v4`、`go-qrcode`、`lumberjack.v2`、`golang.org/x/sys`）。
 - `agent/assets/icons/`：細線電源符號 SVG 原始檔（`app.svg` 無 LED；`tray_dark_ok/err.svg` 與 `tray_light_ok/err.svg` 附右下角綠 `#2E9E4F`／紅 `#C62828` LED），由 `agent/scripts/generate-icons.mjs` 轉換為多尺寸 `.ico`（16／20／24／32／48 px）、非 Windows `.png` 與執行檔圖示。
-- `agent/cmd/wolagent/main.go`：單一行程入口，設定 lumberjack 7 天輪替日誌（`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server（掛載 `PhoneTracker`）、本機配對 server（提供 API 狀態與最後手機連線資訊）、按需監控取樣器與系統匣，並於退出時優雅關閉 HTTP server。
-- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 由 `app.svg` 轉換結果嵌入 Windows 執行檔電源圖示、manifest 與版本資訊。
+- `agent/cmd/wolagent/main.go`：單一行程入口，處理維護子指令（`--init-config`、`--cleanup-legacy`、`--firewall add|remove`、`--quit`、`--version`）與首次啟動自動開配對頁參數（`--open-pair`）；正常啟動時設定 lumberjack 7 天輪替日誌（記錄版本號）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server（掛載 `PhoneTracker`）、本機配對 server（提供 API 狀態、手機連線資訊與本機 `/quit`）、按需監控取樣器與系統匣，並於退出時優雅關閉 HTTP server。
+- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 由 `app.svg` 轉換結果嵌入 Windows 執行檔電源圖示、版本號、manifest 與版本資訊。
 
 ### 內部套件（`agent/internal/`）
+- `internal/version/`：`version.go`、`version_test.go`，集中管理建置注入版本號（預設 `0.0.0-dev`）與 Windows 4 段數字版本換算。
+- `internal/admin/`：`admin.go`、`admin_windows.go`、`admin_other.go`、`admin_test.go`，實作 `--init-config`（保留既有設定或從舊版 `appsettings.json` 遷移後刪除舊檔）、`--cleanup-legacy`（停刪舊 `.NET` 服務與舊行程／登錄檔／舊檔案）、`--firewall add|remove`（以 `netsh` 建立／移除僅限私人網路的固定名稱 TCP 47800 與 ICMPv4 type 8 規則，先刪後加防重複）與 `--quit`（呼叫本機 `/quit` 並於 10 秒逾時後強制結束）；需管理員權限的子指令於權限不足時直接回報錯誤不觸發 UAC。
 - `internal/api/server.go`、`server_test.go`、`testdata/*.golden.json`：純被動 HTTP API（監聽 `0.0.0.0:47800`），提供 `GET /health`、`GET /metrics`、`POST /power/shutdown`、`POST /power/cancel`，以常數時間驗證 `X-API-Key`（相容舊 `X-Token`），內建記憶體內 `PhoneTracker` 記錄最後一次非 loopback 的 `/health` 或已驗證 `/metrics` 請求時間與來源 IP（不影響對外 API 行為），並附 golden file 與追蹤測試。
 - `internal/metrics/`：
   - `models.go`：`/metrics` JSON 資料模型（顯式保留 `null` 欄位）。
@@ -73,11 +75,13 @@
 - `internal/power/`：`power.go`、`power_windows.go`（`CREATE_NO_WINDOW` 執行 `shutdown /s /t 10` 與 `shutdown /a`）、`power_darwin.go`、`power_linux.go`（回傳 `ErrNotSupported`，API 回 `501`）。
 - `internal/netinfo/`：`netinfo.go`、`netinfo_test.go`，以 `net.Dial("udp", "8.8.8.8:53")` 找出對外介面並對應 `net.Interfaces()` 取得大寫 `:` 分隔 MAC，支援設定檔手動覆寫。
 - `internal/config/`：`config.go`、`paths_windows.go`（`C:\ProgramData\WolAgent\config.json` 與舊版 `C:\Program Files\WolAgent\appsettings.json` 遷移）、`paths_darwin.go`、`paths_linux.go`、`config_test.go`。
-- `internal/pairing/`：`server.go`、`server_test.go` 與 `go:embed` 內嵌之離線 DeskPulse 暖紙白前端（`assets/pair.html`、`pair.css`、`pair.js`）；僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair`（含四角角標 QR Code、API Key 預設遮蔽／顯示／複製、API 狀態與未執行替代版面、每 2 秒輪詢 `/status` 更新「手機連線」區塊）、`/qr.png`（編碼 `{"apiKey","mac","hostname"}`）與 `/status`。
+- `internal/pairing/`：`server.go`、`server_test.go` 與 `go:embed` 內嵌之離線 DeskPulse 暖紙白前端（`assets/pair.html`、`pair.css`、`pair.js`）；僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair`（含四角角標 QR Code、API Key 預設遮蔽／顯示／複製、API 狀態與未執行替代版面、每 2 秒輪詢 `/status` 更新「手機連線」區塊、頁尾版本號）、`/qr.png`（編碼 `{"apiKey","mac","hostname"}`）、`/status` 與僅限 loopback 的 `POST /quit`。
 - `internal/autostart/`：`autostart.go`、`autostart_windows.go`（搭配 `HKLM Run` 與 `HKCU StartupApproved\Run` 控制目前使用者開機啟動狀態）、`autostart_darwin.go`、`autostart_linux.go`（stub）。
 - `internal/tray/`：`tray.go`、`tray_test.go`、`theme_windows.go`（每 10 秒輪詢 `HKCU\...\Personalize\SystemUsesLightTheme` 自動切換深／淺工作列圖示）、`theme_other.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_{dark,light}_{ok,err}.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`。
 
-### Windows 安裝與維運腳本（`agent/scripts/windows/`）
-- `install.ps1`：需系統管理員權限，移除舊版 `.NET` 服務／執行檔、遷移設定至 `C:\ProgramData\WolAgent\config.json`、安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`、寫入 `HKLM Run`、建立私人網路專用 TCP 47800 與 ICMPv4 Echo（type 8）兩條防火牆規則，並透過 `explorer.exe` 以目前使用者身分（非系統管理員）啟動程式。
-- `uninstall.ps1`：需系統管理員權限，結束程式並移除 Run 項目、兩條防火牆規則、安裝目錄與 `ProgramData` 設定。
-- `agent/README.md`：Go 安裝、建置、測試、安裝／升級／解除安裝、日誌與跨平台移植指南。
+### Windows 安裝檔建置（`agent/installer/`）
+- `wolagent.iss`：Inno Setup 6 全機安裝腳本（固定 `AppId`、安裝至 `C:\Program Files\WolAgent\`），呼叫 `wolagent.exe` 子指令執行 `--quit`、`--cleanup-legacy`、`--init-config`、`--firewall add|remove`，寫入 `HKLM Run` 與開始功能表捷徑、完成頁以目前使用者身分啟動（首次安裝帶 `--open-pair` 自動開配對頁），解除安裝時分別詢問是否保留設定與日誌。
+- `languages/ChineseTraditional.isl`：Inno Setup 官方社群維護之繁體中文語系檔（來源 `jrsoftware/issrc`）。
+- `wolagent-setup.ico`：由 `agent/scripts/generate-icons.mjs` 自 `app.svg` 產生的安裝檔圖示。
+- `build-installer.ps1`：讀取 git tag 版本號（預設 `0.0.0-dev`），依序產生圖示、嵌入版本與圖示、執行 `go test` 與建置 `wolagent.exe`，再呼叫 `ISCC.exe` 輸出 `dist/WolAgent-Setup-<版本>.exe`。
+- `agent/README.md`：Go 與 Inno Setup 6 建置安裝檔、發佈新版本（打 tag → 建置）、安裝／升級／解除安裝、子指令與跨平台移植指南。

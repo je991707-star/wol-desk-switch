@@ -152,7 +152,7 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 - **單一行程架構**：以 `-ldflags "-H=windowsgui -s -w"` 編譯為單一 Windows GUI 執行檔 `wolagent.exe`（內嵌 `.ico`/`.png` 與版本資源，不閃出主控台視窗），同時負責系統匣、區網 API 與本機配對網頁。
 - **單一執行個體鎖**：以能否綁定 port `47800` 作為鎖；若綁定失敗且 `127.0.0.1:47800/health` 確認為 WolAgent，則直接開啟本機配對頁後結束；否則跳出「port 47800 被其他程式占用」警告並結束。
 - **設定與遷移**：Windows 設定存於 `C:\ProgramData\WolAgent\config.json`（首次啟動自動遷移舊版 `.NET` `C:\Program Files\WolAgent\appsettings.json` 之 `ApiKey`/`Token` 與 `Mac`）；macOS 預留 `~/Library/Application Support/WolAgent/`、Linux 預留 `~/.config/wolagent/`。
-- **開機自動啟動**：Windows 由 `install.ps1` 寫入 `HKLM\...\Run`，系統匣選單勾選以 `HKCU\...\Explorer\StartupApproved\Run` 控制目前使用者啟用狀態（與工作管理員「啟動應用程式」同步）；macOS／Linux 先以 stub 預留。
+- **開機自動啟動**：Windows 由安裝檔寫入 `HKLM\...\Run`，系統匣選單勾選以 `HKCU\...\Explorer\StartupApproved\Run` 控制目前使用者啟用狀態（與工作管理員「啟動應用程式」同步）；macOS／Linux 先以 stub 預留。
 - **日誌**：`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`，由 `lumberjack` 自動輪替保留 7 天。
 
 ### 5.2 API 與本機配對頁
@@ -163,7 +163,7 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 | `0.0.0.0:47800` | `GET /metrics` | `X-API-Key`（相容 `X-Token`） | 回傳最新一筆效能監控快照（顯式輸出 `null`） |
 | `0.0.0.0:47800` | `POST /power/shutdown` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /s /t 10`（`CREATE_NO_WINDOW`）；他平台回 `501` |
 | `0.0.0.0:47800` | `POST /power/cancel` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /a`；他平台回 `501` |
-| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png`、`GET /status` | 僅限本機 | `go:embed` 內嵌離線 DeskPulse 配對頁面，顯示四角角標 QR Code（`{"apiKey","mac","hostname"}`）、API Key 遮蔽／顯示／複製、API 狀態與未執行替代畫面，以及每 2 秒輪詢 `/status` 更新最近手機連線時間與 IP；**不開防火牆** |
+| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png`、`GET /status`、`POST /quit` | 僅限本機 | `go:embed` 內嵌離線 DeskPulse 配對頁面，顯示四角角標 QR Code（`{"apiKey","mac","hostname"}`）、API Key 遮蔽／顯示／複製、API 狀態與未執行替代畫面，以及每 2 秒輪詢 `/status` 更新最近手機連線時間與 IP；`POST /quit` 僅限 loopback 供安裝／解除安裝時優雅結束行程；**不開防火牆** |
 
 ### 5.3 監控資料來源與按需取樣
 
@@ -176,10 +176,11 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 
 - **按需取樣**：每秒取樣一次、30 秒無 `/metrics` 請求即暫停；喚醒後等待首筆有效取樣（最多 1.5 秒）；各來源獨立處理錯誤並以 5 分鐘節流記錄至日誌。
 
-### 5.4 Windows 安裝與防火牆（`agent/scripts/windows/`）
+### 5.4 Windows 安裝檔與防火牆（`agent/installer/`）
 
-- `install.ps1`：移除舊版 `.NET` 服務與執行檔、遷移設定至 `C:\ProgramData\WolAgent\config.json`、安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`、寫入 `HKLM Run`、建立兩條僅限私人網路（Private）之自訂防火牆規則（`WolAgent HTTP (TCP 47800)` 與 `WolAgent Ping (ICMPv4 Echo)`），最後以目前使用者身分（非系統管理員）啟動 `wolagent.exe`。
-- `uninstall.ps1`：結束程式，移除 Run 項目、兩條防火牆規則、安裝目錄與 `ProgramData` 設定。
+- 透過 Inno Setup 6（`agent/installer/wolagent.iss`＋繁體中文語系檔 `ChineseTraditional.isl`）與 `agent/installer/build-installer.ps1` 建置全機安裝檔 `dist/WolAgent-Setup-<版本>.exe`（版本號來自 git tag，無 tag 時為 `0.0.0-dev`）。
+- 所有安裝／升級／防火牆／結束行程邏輯內建於 `wolagent.exe` 子指令（`--quit`、`--cleanup-legacy`、`--init-config`、`--firewall add|remove`）：安裝時自動停止執行中程式、清除舊版 `.NET` 服務與殘留檔、建立或遷移 `C:\ProgramData\WolAgent\config.json`、建立僅限私人網路（Private）之 `WolAgent HTTP (TCP 47800)` 與 `WolAgent Ping (ICMPv4 Echo)` 防火牆規則、寫入 `HKLM Run` 與開始功能表捷徑，並以目前非系統管理員使用者身分啟動（首次安裝自動開啟配對頁）。
+- 解除安裝時先執行 `--quit` 與 `--firewall remove`，移除 `Run` 項目、開始功能表捷徑與安裝目錄，並分別詢問是否刪除 `C:\ProgramData\WolAgent\` 設定（含 API Key）與 `%LOCALAPPDATA%\WolAgent\logs` 日誌。
 
 ---
 

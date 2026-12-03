@@ -9,7 +9,8 @@ android/.idea/
 *.aab
 *.dex
 
-# Go Agent build outputs
+# Build outputs
+dist/
 agent/dist/
 agent/wolagent.exe
 agent/wolagent

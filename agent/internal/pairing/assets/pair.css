@@ -340,9 +340,18 @@ html, body {
 /* ==================== 頁尾說明 ==================== */
 .footer-note {
   margin-top: 16px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   font-size: 12px;
   line-height: 18px;
   color: var(--ink-variant);
+}
+
+.footer-version {
+  flex-shrink: 0;
 }
 
 /* ==================== 窄視窗（480x800 等） ==================== */

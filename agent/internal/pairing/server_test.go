@@ -31,6 +31,7 @@ func TestPairingEndpointsAndStatusJSON(t *testing.T) {
 			}
 		},
 		nil,
+		nil,
 	)
 
 	// GET /pair returns offline HTML without external URLs
@@ -100,6 +101,7 @@ func TestPairingStatusNullWhenNoPhoneSeen(t *testing.T) {
 			}
 		},
 		nil,
+		nil,
 	)
 
 	rec := httptest.NewRecorder()
@@ -109,6 +111,39 @@ func TestPairingStatusNullWhenNoPhoneSeen(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"lastPhoneSeen":null`) {
 		t.Fatalf("expected explicit null lastPhoneSeen, got %s", rec.Body.String())
+	}
+}
+
+func TestPairingQuitEndpointLoopbackOnly(t *testing.T) {
+	called := make(chan struct{}, 1)
+	h := NewHandler(
+		func() Info { return Info{} },
+		nil,
+		func() { called <- struct{}{} },
+		nil,
+	)
+
+	// Non-loopback must be rejected with 403
+	reqExt := httptest.NewRequest(http.MethodPost, "/quit", nil)
+	reqExt.RemoteAddr = "192.168.1.50:50000"
+	recExt := httptest.NewRecorder()
+	h.ServeHTTP(recExt, reqExt)
+	if recExt.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback POST /quit code=%d, want 403", recExt.Code)
+	}
+
+	// Loopback must return 200 and invoke onQuit
+	reqLocal := httptest.NewRequest(http.MethodPost, "/quit", nil)
+	reqLocal.RemoteAddr = "127.0.0.1:50001"
+	recLocal := httptest.NewRecorder()
+	h.ServeHTTP(recLocal, reqLocal)
+	if recLocal.Code != http.StatusOK {
+		t.Fatalf("loopback POST /quit code=%d, want 200", recLocal.Code)
+	}
+	select {
+	case <-called:
+	case <-time.After(1 * time.Second):
+		t.Fatalf("expected onQuit callback to be invoked")
 	}
 }
 
@@ -148,6 +183,7 @@ func TestPairingPreviewServer(t *testing.T) {
 				LastPhoneIP:   "192.168.1.50",
 			}
 		},
+		nil,
 		nil,
 	)
 
