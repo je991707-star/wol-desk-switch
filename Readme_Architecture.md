@@ -23,7 +23,7 @@
 - `android/gradle/libs.versions.toml`：Version Catalog，鎖定 AGP、Kotlin、Activity/Lifecycle、Coroutines、DataStore、kotlinx.serialization、`zxing-android-embedded`（離線 QR 掃描）與 JUnit 版本（皆支援 `minSdk 24`）。
 - `android/app/build.gradle.kts`：`:app` 模組建置腳本（`minSdk 24`、`compileSdk 37`、`targetSdk 37`）。
 - `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`，以及標準 `LAUNCHER` 入口。
-- `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、Android 7.x 相容 PNG 圖示與 API 26+ Adaptive Icon。
+- `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、與主機端 `app.svg` 一致之暖紙白橘色電源符號 Android 7.x 相容 PNG 圖示（`mdpi`～`xxxhdpi`）與 API 26+ Adaptive Icon。
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
 - `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線介面，依 Stitch 設計稿以 `360×640`（直向）與 `640×360`（橫向）等比例換算排版：頂部含主機名稱／目前 IP（橫向時右側並排狀態 LED 與 IP）與無框齒輪圖示「設定」按鈕；非 `ONLINE`（`OFF`／`BOOTING`／預留 `WAITING_LOGIN`）顯示中央圓形電源鍵（開機中沿外圈繪製 16 段圓形 SVG 進度環）；`ONLINE`／`SHUTTING_DOWN` 顯示 CPU／GPU 20 格分段式長條、細線分隔規格表（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度）與 2 秒橫向橘色填滿「長按關機」按鈕；底部為 LED 狀態列與暫態錯誤行；另含 div 遮罩底部面板式關機確認對話框，以及採圖示返回／儲存、常駐表單欄位（API Key 預設顯示圓點遮罩＋末 4 碼膠囊，附顯示切換與複製按鈕）、淺色外框「掃描 QR Code 配對」按鈕與預設收合「進階選項」（展開顯示縮排連線診斷，含預留 `ping` 欄位）之設定頁。

@@ -13,10 +13,18 @@ const SVG_DIR = path.join(AGENT_DIR, 'assets', 'icons');
 const TRAY_OUT = path.join(AGENT_DIR, 'internal', 'tray', 'assets');
 const WINRES_OUT = path.join(AGENT_DIR, 'cmd', 'wolagent', 'winres');
 const INSTALLER_OUT = path.join(AGENT_DIR, 'installer');
+const ANDROID_RES_DIR = path.join(REPO_DIR, 'android', 'app', 'src', 'main', 'res');
 const PREVIEW_OUT = path.join(REPO_DIR, 'docs', 'design', 'compare-windows');
 
 const TRAY_SIZES = [16, 20, 24, 32, 48];
 const APP_SIZES = [16, 20, 24, 32, 48, 256];
+const ANDROID_MIPMAPS = [
+  { dir: 'mipmap-mdpi', size: 48 },
+  { dir: 'mipmap-hdpi', size: 72 },
+  { dir: 'mipmap-xhdpi', size: 96 },
+  { dir: 'mipmap-xxhdpi', size: 144 },
+  { dir: 'mipmap-xxxhdpi', size: 192 }
+];
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -188,6 +196,17 @@ try {
   fs.writeFileSync(path.join(WINRES_OUT, 'icon.png'), renderedPngs.app[256]);
   fs.writeFileSync(path.join(INSTALLER_OUT, 'wolagent-setup.ico'), packIco(appFrames));
   console.log(`Generated winres/icon.png (256px) + installer/wolagent-setup.ico (${APP_SIZES.join(',')}px)`);
+
+  // 2b. Android launcher icons (from the same app.svg)
+  if (fs.existsSync(ANDROID_RES_DIR)) {
+    for (const m of ANDROID_MIPMAPS) {
+      const outDir = path.join(ANDROID_RES_DIR, m.dir);
+      fs.mkdirSync(outDir, { recursive: true });
+      const png = renderedPngs.app[m.size] || await renderSvgToPng(cdp, appSvg, m.size);
+      fs.writeFileSync(path.join(outDir, 'ic_launcher.png'), png);
+    }
+    console.log(`Generated Android mipmap ic_launcher.png (${ANDROID_MIPMAPS.map(m => m.size).join(',')}px)`);
+  }
 
   // Remove obsolete legacy tray assets if present
   for (const oldFile of ['icon_ok.ico', 'icon_err.ico', 'icon_ok.png', 'icon_err.png']) {
