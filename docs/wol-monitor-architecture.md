@@ -1,30 +1,29 @@
 # 桌面開機鍵 + 資源監控 App：架構規劃
 
 > 用途：把一台閒置 Android 手機（Android 7.0 / 7.1）放在桌上，**當作主機的開關機按鈕**（WOL 開機 + Agent HTTP 關機），並在主機開機且 App 在前景時顯示即時效能監控。
-> 範圍：支援主力 Windows 主機，只在家用區網內使用。
+> 範圍：目前完整實作 Windows 主機，並於 Go 專案預留 macOS 與 Linux 的跨平台結構。只在家用區網內使用。
 
 ---
 
 ## 1. 運作方式
 
 ```
-┌─────────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet         ┌────────────────────────┐
-│ 閒置手機（桌上）         │ ─────────────────────────────────────────────────▶ │ Windows 主機            │
-│ Android 7.0 / 7.1       │                                                    │                        │
-│                         │   狀態輪詢：每 5 秒 GET /health (TCP 47800)        │ 輕量 Agent 服務         │
-│ [關機] 開機             │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP，無廣播)   │
-│ [開機中] 開機中…         │   前景監控：ONLINE 時每 2 秒 GET /metrics          │ /health                │
-│ [已開機] 監控儀表板      │   關機指令：POST /power/shutdown (X-API-Key)       │ /metrics               │
-│          + 縮小長按關機  │                                                    │ /power/shutdown        │
-│ [關機中] 關機中…         │   配對：Windows GUI 顯示 QR Code → 手機掃描填入     │ /power/cancel          │
-└─────────────────────────┘                                                    └────────────────────────┘
+┌─────────────────────────┐   主機關機中：按鈕 → UDP 廣播 Magic Packet         ┌────────────────────────────┐
+│ 閒置手機（桌上）         │ ─────────────────────────────────────────────────▶ │ Windows 主機                │
+│ Android 7.0 / 7.1       │                                                    │                            │
+│                         │   狀態輪詢：每 5 秒 GET /health (TCP 47800)        │ Go 系統匣單一行程 (wolagent)│
+│ [關機] 開機             │ ◀────────────────────────────────────────────────▶ │ (純被動 HTTP，無廣播)       │
+│ [開機中] 開機中…         │   前景監控：ONLINE 時每 2 秒 GET /metrics          │ 0.0.0.0:47800              │
+│ [已開機] 監控儀表板      │   關機指令：POST /power/shutdown (X-API-Key)       │   /health /metrics /power/*│
+│          + 縮小長按關機  │                                                    │ 127.0.0.1:47802 (僅本機)    │
+│ [關機中] 關機中…         │   配對：本機瀏覽器開啟 /pair QR Code → 手機掃描     │   /pair /qr.png            │
+└─────────────────────────┘                                                    └────────────────────────────┘
 ```
 
 元件組成：
 
 1. **手機 App（`android/`）**：淺色 HTML + CSS（WebView）全螢幕常亮介面；離線時為單一大按鈕，在線且前景時切換為效能監控儀表板與縮小版長按關機鍵，並支援掃描 QR Code 填入 API Key 與 MAC。
-2. **主機 Agent 服務（`agent/`）**：以 Windows 服務執行的輕量純被動 HTTP 程式，**不主動發送任何廣播、多播或 mDNS 封包**，僅回應 `/health`、`/metrics` 與電源控制請求；監控取樣只使用 Windows 內建 API／效能計數器與選用 `nvml.dll`，不安裝核心驅動、不使用 LibreHardwareMonitor。
-3. **主機 QR Code 小工具（`agent-gui/`）**：原生淺色 Windows GUI，讀取設定檔並顯示包含 API Key、MAC 與主機名稱的配對 QR Code。
+2. **主機 Agent（`agent/`）**：以 Go 撰寫的**單一行程系統匣常駐程式**（不使用 Windows 服務），同時提供區網純被動 HTTP API（`0.0.0.0:47800`）、系統匣圖示選單與本機配對 QR Code 網頁（`127.0.0.1:47802/pair`）。不發送任何廣播、多播或 mDNS 封包，不安裝核心驅動。
 
 ---
 
@@ -143,50 +142,50 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
  └─────────────────── SHUTTING_DOWN ◀────────────────────┘
 ```
 
-- **狀態輪詢**：每 5 秒送一次 `GET http://<ip>:47800/health`（逾時 2 秒）。
-- **監控輪詢**：僅在 `ONLINE` 且 Activity 處於前景（`onStart`～`onStop`）時，每 2 秒送一次 `GET http://<ip>:47800/metrics`（Header 帶 `X-API-Key`，逾時 2 秒），以 `window.onMetrics(...)` 推送至前端；離開 `ONLINE` 或切到背景立即停止並清空折線圖歷史。
-- **關機**：長按「長按關機」2 秒並點「確定」後，送出 `POST http://<ip>:47800/power/shutdown`（Header 帶 `X-API-Key`，逾時 3 秒）。
-
 ---
 
-## 5. 主機 Agent（`agent/`）與配對 GUI（`agent-gui/`）
+## 5. 主機端 Agent（Go 系統匣單一行程：`agent/`）
 
 ### 5.1 技術架構
 
-- **背景服務（`agent/`）**：.NET 10 LTS Worker Service + ASP.NET Core Minimal API，以 Windows 服務（LocalSystem / Session 0）執行，發佈為 `win-x64` self-contained 單一執行檔（`WolAgent.exe`）。**純被動模式**：不發送任何 UDP 廣播、多播或 mDNS 封包。
-- **單元測試（`agent.Tests/`）**：xUnit 測試專案，驗證 CPU 差值、網路速率、GPU 3D 引擎加總與上限、JSON `null` 欄位序列化。
-- **配對 GUI（`agent-gui/`）**：.NET 10 WinForms 原生淺色桌面小工具（`WolAgentGui.exe`），顯示配對 QR Code。
+- **語言與套件**：Go（Go modules）、`fyne.io/systray`、`github.com/shirou/gopsutil/v4`、`github.com/skip2/go-qrcode`、`gopkg.in/natefinch/lumberjack.v2`、`golang.org/x/sys/windows`。
+- **單一行程架構**：以 `-ldflags "-H=windowsgui -s -w"` 編譯為單一 Windows GUI 執行檔 `wolagent.exe`（內嵌 `.ico`/`.png` 與版本資源，不閃出主控台視窗），同時負責系統匣、區網 API 與本機配對網頁。
+- **單一執行個體鎖**：以能否綁定 port `47800` 作為鎖；若綁定失敗且 `127.0.0.1:47800/health` 確認為 WolAgent，則直接開啟本機配對頁後結束；否則跳出「port 47800 被其他程式占用」警告並結束。
+- **設定與遷移**：Windows 設定存於 `C:\ProgramData\WolAgent\config.json`（首次啟動自動遷移舊版 `.NET` `C:\Program Files\WolAgent\appsettings.json` 之 `ApiKey`/`Token` 與 `Mac`）；macOS 預留 `~/Library/Application Support/WolAgent/`、Linux 預留 `~/.config/wolagent/`。
+- **開機自動啟動**：Windows 由 `install.ps1` 寫入 `HKLM\...\Run`，系統匣選單勾選以 `HKCU\...\Explorer\StartupApproved\Run` 控制目前使用者啟用狀態（與工作管理員「啟動應用程式」同步）；macOS／Linux 先以 stub 預留。
+- **日誌**：`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`，由 `lumberjack` 自動輪替保留 7 天。
 
-### 5.2 API（監聽 `0.0.0.0:47800`）
+### 5.2 API 與本機配對頁
 
-| Method | Path | 驗證 | 說明 |
+| 監聽位址 | Method & Path | 驗證 | 說明 |
 |---|---|---|---|
-| `GET` | `/health` | 無 | 回傳 `{ "hostname": "...", "mac": "AA:BB:CC:DD:EE:FF", "uptimeSec": 123 }` |
-| `GET` | `/metrics` | `X-API-Key` | 回傳最新一筆系統效能快照（拿不到的欄位回 `null`） |
-| `POST` | `/power/shutdown` | `X-API-Key` | 執行 `shutdown /s /t 10`（10 秒後關機） |
-| `POST` | `/power/cancel` | `X-API-Key` | 執行 `shutdown /a`（取消已排程的關機） |
+| `0.0.0.0:47800` | `GET /health` | 無 | 回傳 `{ "hostname", "mac", "uptimeSec" }` |
+| `0.0.0.0:47800` | `GET /metrics` | `X-API-Key`（相容 `X-Token`） | 回傳最新一筆效能監控快照（顯式輸出 `null`） |
+| `0.0.0.0:47800` | `POST /power/shutdown` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /s /t 10`（`CREATE_NO_WINDOW`）；他平台回 `501` |
+| `0.0.0.0:47800` | `POST /power/cancel` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /a`；他平台回 `501` |
+| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png` | 僅限本機 | 顯示配對 QR Code（`{"apiKey","mac","hostname"}`）、API Key 複製、MAC 與主機名稱；**不開防火牆** |
 
-### 5.3 `/metrics` 資料來源與按需取樣
+### 5.3 監控資料來源與按需取樣
 
-| 指標 | 資料來源（全部為 Windows 內建 API／計數器或選用 NVML，無核心驅動） |
+| 指標 | 資料來源 |
 |---|---|
-| CPU 使用率／名稱 | P/Invoke `GetSystemTimes` 兩次取樣差值；登錄檔 `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\ProcessorNameString`（不做 CPU 溫度） |
-| 記憶體 | P/Invoke `GlobalMemoryStatusEx` |
-| 磁碟 | `DriveInfo.GetDrives()`，僅列 `DriveType.Fixed` 且 `IsReady` |
-| 網路 | `NetworkMacResolver` 選中的同一張實體網卡，`GetIPStatistics()` 兩次取樣差值 |
-| GPU 名稱與 VRAM 總量 | DXGI 64-bit `CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1`（避免 WMI `AdapterRAM` 4GB 溢位；Registry 64-bit `qwMemorySize` 備援） |
-| GPU 使用率與 VRAM 已用 | PDH 英文效能計數器 `\GPU Engine(*engtype_3D)\Utilization Percentage`（加總並上限 100）與 `\GPU Adapter Memory(*)\Dedicated Usage` |
-| GPU 溫度 | 僅偵測到 NVIDIA 時動態載入 `nvml.dll`（`nvmlInit_v2` / `nvmlDeviceGetHandleByIndex_v2` / `nvmlDeviceGetTemperature`），失敗回 `null` |
-| 開機時間 | `Environment.TickCount64 / 1000` |
+| CPU 使用率／名稱、記憶體、開機時間 | `gopsutil/v4`（CPU 以兩次取樣差值計算；不做 CPU 溫度） |
+| 磁碟 | Windows 以 `GetDriveTypeW` 過濾固定磁碟後取 `gopsutil/v4/disk` |
+| 主要網卡與網路速率 | `net.Dial("udp", "8.8.8.8:53")` 找對外 IP 再對應 `net.Interfaces()`（支援 `config.json` `mac` 手動覆寫），僅計算該網卡 `gopsutil/v4/net` 速率 |
+| GPU（Windows） | DXGI 64-bit（Registry 備援）取名稱與 VRAM 總量；PDH `PdhAddEnglishCounterW` 讀 `\GPU Engine(*engtype_3D)\Utilization Percentage`（加總上限 100）與 `\GPU Adapter Memory(*)\Dedicated Usage`；NVIDIA 存在時以 `NewLazySystemDLL("nvml.dll")` 動態讀取溫度 |
 
-- **按需取樣**：背景服務每秒取樣一次寫入記憶體；若 30 秒內未收到 `/metrics` 請求即暫停取樣。暫停後收到新請求會立即喚醒並等待第一筆有效快照（最多 1.5 秒）後回傳。
-- **錯誤隔離與節流**：每個資料來源各自 `try/catch`，單一失敗僅讓該欄位為 `null`，同一來源錯誤每 5 分鐘最多寫入一次 EventLog。
+- **按需取樣**：每秒取樣一次、30 秒無 `/metrics` 請求即暫停；喚醒後等待首筆有效取樣（最多 1.5 秒）；各來源獨立處理錯誤並以 5 分鐘節流記錄至日誌。
+
+### 5.4 Windows 安裝與防火牆（`agent/scripts/windows/`）
+
+- `install.ps1`：移除舊版 `.NET` 服務與執行檔、遷移設定至 `C:\ProgramData\WolAgent\config.json`、安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`、寫入 `HKLM Run`、建立兩條僅限私人網路（Private）之自訂防火牆規則（`WolAgent HTTP (TCP 47800)` 與 `WolAgent Ping (ICMPv4 Echo)`），最後以目前使用者身分（非系統管理員）啟動 `wolagent.exe`。
+- `uninstall.ps1`：結束程式，移除 Run 項目、兩條防火牆規則、安裝目錄與 `ProgramData` 設定。
 
 ---
 
 ## 6. 多台機器（後續擴充）
 
-- 設定資料已存成清單（`List<Host>`），未來新增多台主機 UI 時無須更改 DataStore 結構。
+- Android 設定資料已存成清單（`List<Host>`），未來新增多台主機 UI 時無須更改 DataStore 結構。
 
 ---
 
@@ -195,8 +194,9 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 | 階段 | 內容 |
 |---|---|
 | **Phase 0** | 主機 BIOS / Realtek 網卡 WOL 設定與區網廣播驗證 |
-| **Phase 1（已完成）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 配對、固定 IP／ARP 解析與除錯）+ Windows Agent 服務 + QR Code GUI |
-| **Phase 2（已完成）** | Windows Agent `GET /metrics` 按需背景取樣（CPU／RAM／GPU／磁碟／網路／開機時間）+ Android ONLINE 前景監控儀表板（Canvas 2D 折線圖、直向／橫向免捲動） |
+| **Phase 1（已完成）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 配對、固定 IP／ARP 解析與除錯） |
+| **Phase 2（已完成）** | 效能監控（`GET /metrics` 按需背景取樣 + Android ONLINE 前景監控儀表板與 Canvas 2D 折線圖） |
+| **Phase 3（已完成）** | 主機端改寫為 Go 單一行程系統匣程式（取代 `.NET` 服務與獨立 GUI），保持 API 100% 相容並預留 macOS／Linux 跨平台結構 |
 
 ---
 

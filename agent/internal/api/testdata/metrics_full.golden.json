@@ -1,0 +1,1 @@
+{"ts":"2026-12-03T08:00:00Z","cpu":{"usage":23.5,"name":"AMD Ryzen 5 3600"},"mem":{"usedMB":14200,"totalMB":32768},"gpu":{"name":"NVIDIA GeForce RTX 3060 Ti","usage":8,"vramUsedMB":1800,"vramTotalMB":8192,"tempC":41},"disks":[{"name":"C:","usedGB":410.2,"totalGB":931.5}],"net":{"rxKBps":120.5,"txKBps":8.1},"uptimeSec":3600}

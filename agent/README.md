@@ -1,10 +1,10 @@
-# WolAgent（Windows 服務）與 QR Code GUI
+# WolAgent（Go 系統匣單一行程版）
 
-輕量級被動式 Windows 服務（.NET 10 LTS），專供手機 WOL App 透過區網 HTTP 確認開機狀態、抓取即時系統效能監控與遠端關機；搭配極簡 WinForms 工具 `WolAgentGui.exe` 顯示配對用 QR Code。
+輕量級、跨平台架構的系統匣常駐程式（Go），以**單一行程**同時提供系統匣選單、本機配對 QR Code 頁面與區網被動 HTTP API，專供手機 WOL App 偵測開關機、即時效能監控與遠端關機。
 
 - **純被動 HTTP**：不發送任何 UDP 廣播、多播或 mDNS 探索封包。
-- **監聽位址**：`0.0.0.0:47800`
-- **零核心驅動**：效能指標全數使用 Windows 內建 API、DXGI、PDH 效能計數器與選用 `nvml.dll`，不使用 LibreHardwareMonitor。
+- **對外 API（`0.0.0.0:47800`）**：完全相容既有 Android App，無需修改手機端。
+- **本機配對頁（`127.0.0.1:47802/pair`）**：僅限本機存取，絕不開防火牆。
 
 ---
 
@@ -12,80 +12,88 @@
 
 | Method | Path | 驗證 | 說明 |
 |---|---|---|---|
-| `GET` | `/health` | 無 | 回傳 `{ "hostname": "...", "mac": "AA:BB:CC:DD:EE:FF", "uptimeSec": 123 }` |
-| `GET` | `/metrics` | `X-API-Key` | 回傳最新一筆效能監控快照（拿不到的欄位顯式回傳 `null`） |
-| `POST` | `/power/shutdown` | `X-API-Key` | 執行 `shutdown /s /t 10`（10 秒後關機） |
-| `POST` | `/power/cancel` | `X-API-Key` | 執行 `shutdown /a`（取消已排程關機） |
+| `GET` | `/health` | 無 | 回傳 `{ "hostname", "mac", "uptimeSec" }` |
+| `GET` | `/metrics` | `X-API-Key`（相容 `X-Token`） | 回傳最新一筆效能快照（拿不到的欄位顯式回 `null`） |
+| `POST` | `/power/shutdown` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /s /t 10`（無黑窗）；他平台回 `501` |
+| `POST` | `/power/cancel` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /a`；他平台回 `501` |
 
-### `/metrics` 按需取樣行為說明
-- 背景服務（`MetricsSamplerService`）在有監控需求時每 **1 秒**取樣一次並保存在記憶體中，`GET /metrics` 直接回傳快照，不在請求執行緒中即時計算。
-- 若超過 **30 秒**未收到任何 `/metrics` 請求，背景服務會自動暫停取樣以節省 CPU 與計數器開銷。
-- 暫停後收到第一筆 `/metrics` 請求時，會立即喚醒取樣並**等待第一筆有效快照完成（最多等待 1.5 秒）**；若超過 1.5 秒仍未完成，則回傳當下可用欄位（其餘為 `null`）。
-- 各項感測來源各自獨立 `try/catch`，同一來源的錯誤每 5 分鐘最多寫入一次 Windows 事件檢視器（EventLog），避免洗版。
-
----
-
-## 2. 建置、測試與發佈單一執行檔
-
-### 背景服務（`agent/`）與單元測試（`agent.Tests/`）
-```powershell
-dotnet build agent/WolAgent.csproj -c Release
-dotnet test agent.Tests/WolAgent.Tests.csproj -c Release
-dotnet publish agent/WolAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o agent/publish
-```
-
-### QR Code 顯示視窗（`agent-gui/`）
-```powershell
-dotnet build agent-gui/WolAgentGui.csproj -c Release
-dotnet publish agent-gui/WolAgentGui.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o agent-gui/publish
-```
+### `/metrics` 按需取樣策略
+- 背景每秒取樣一次；若超過 **30 秒**未收到 `/metrics` 請求即暫停取樣。
+- 暫停後收到首筆 `/metrics` 請求時立即喚醒，並**等待第一筆有效取樣完成（最多 1.5 秒）**後回傳。
+- 各資料來源獨立處理錯誤，同一錯誤寫入日誌時每 5 分鐘節流一次。
 
 ---
 
-## 3. 安裝與更新 Windows 服務
+## 2. 安裝 Go 與建置
 
-以**系統管理員身分**開啟 PowerShell，切到 `agent/` 目錄後執行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File ".\install.ps1"
-```
-
-腳本會自動停止既有服務、複製最新 `WolAgent.exe` 與 `WolAgentGui.exe` 到 `C:\Program Files\WolAgent\`、保留既有 `ApiKey`（首次安裝自動產生）、設定自動啟動／失敗重啟，並維護僅限私人網路（Private）的 TCP 47800 防火牆規則（`GET /metrics` 沿用同一 port，無需額外防火牆規則）。
-
-### 本機快速驗證
-
-```powershell
-# 1. 檢查 /health
-Invoke-RestMethod http://127.0.0.1:47800/health
-
-# 2. 檢查 /metrics（需帶 X-API-Key）
-$cfg = Get-Content "C:\Program Files\WolAgent\appsettings.json" -Raw | ConvertFrom-Json
-Invoke-RestMethod -Uri http://127.0.0.1:47800/metrics -Headers @{ "X-API-Key" = $cfg.ApiKey } | ConvertTo-Json -Depth 5
-
-# 3. 測試錯誤 API Key（應回傳 401）
-try {
-    Invoke-WebRequest -Uri http://127.0.0.1:47800/metrics -Headers @{ "X-API-Key" = "wrong" }
-} catch {
-    $_.Exception.Response.StatusCode.value__
-}
-```
+1. 安裝目前穩定版 Go（建議 Go 1.24+，可從 [go.dev/dl](https://go.dev/dl/) 下載）。
+2. （選用）若修改了圖示或版本資訊，於 `agent/cmd/wolagent` 執行 `go-winres` 重新產生 `.syso`：
+   ```powershell
+   go run github.com/tc-hib/go-winres@latest make --in cmd/wolagent/winres/winres.json --out cmd/wolagent/rsrc
+   ```
+3. 執行單元測試與建置 Windows 無主控台單一執行檔：
+   ```powershell
+   cd agent
+   go test ./...
+   $env:GOOS = "windows"; $env:GOARCH = "amd64"
+   go build -ldflags "-H=windowsgui -s -w" -o dist\wolagent.exe ./cmd/wolagent
+   ```
+4. 跨平台編譯檢查：
+   ```powershell
+   $env:GOOS = "linux"; $env:GOARCH = "amd64"; go build ./...
+   $env:GOOS = "darwin"; $env:GOARCH = "arm64"; go vet ./internal/api ./internal/metrics ./internal/power ./internal/netinfo ./internal/config ./internal/pairing ./internal/autostart
+   ```
 
 ---
 
-## 4. 查看服務狀態與日誌
+## 3. Windows 安裝、從 .NET 版升級與解除安裝
+
+### 安裝或從舊版 .NET 升級
+以**系統管理員身分**開啟 PowerShell，切到 `agent/` 目錄執行：
 
 ```powershell
-Get-Service WolAgent
-Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'WolAgent' } -MaxEvents 30 |
-    Format-Table TimeCreated, LevelDisplayName, Message -Wrap
+powershell -ExecutionPolicy Bypass -File ".\scripts\windows\install.ps1"
 ```
 
----
+腳本會自動完成：
+1. 停止並刪除舊版 `.NET` `WolAgent` Windows 服務與 `WolAgent.exe`／`WolAgentGui.exe`、清理舊開機啟動項。
+2. 將舊版 `C:\Program Files\WolAgent\appsettings.json` 的 `ApiKey`（或舊 `Token`）與 `Mac` 自動遷移至 **`C:\ProgramData\WolAgent\config.json`**（手機無須重新配對！）；若為首次安裝則隨機產生新 API Key。
+3. 複製 `wolagent.exe` 到 `C:\Program Files\WolAgent\wolagent.exe`，並寫入 `HKLM\...\Run`。
+4. 建立兩條**僅限私人（Private）網路**的自訂防火牆規則：
+   - `WolAgent HTTP (TCP 47800)`
+   - `WolAgent Ping (ICMPv4 Echo)`（ICMPv4 type 8，讓主機停在登入畫面時手機仍可 ping 通）
+5. 以**目前使用者身分（非系統管理員）** 啟動 `wolagent.exe` 至系統匣。
 
-## 5. 解除安裝
-
+### 解除安裝
 以**系統管理員身分**執行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ".\uninstall.ps1"
+powershell -ExecutionPolicy Bypass -File ".\scripts\windows\uninstall.ps1"
 ```
+
+會結束程式並清除 Run 項目、兩條防火牆規則、`C:\Program Files\WolAgent\` 與 `C:\ProgramData\WolAgent\`。
+
+---
+
+## 4. 系統匣操作與日誌位置
+
+- **系統匣右鍵選單**：
+  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（含 QR Code、API Key 複製、MAC、主機名稱）。
+  - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\WolAgent\logs\`（以 lumberjack 自動輪替，保留 7 天）。
+  - **開機時自動啟動**：切換 `HKCU\...\Explorer\StartupApproved\Run`（與工作管理員「啟動應用程式」同步）。
+  - **結束**：跳出確認對話框後先優雅關閉 HTTP server 再退出。
+- **重複啟動行為**：若已執行中，再次雙擊 `wolagent.exe` 不會出現第二個系統匣圖示，會直接開啟配對頁面後退出；若 port 47800 被其他程式占用，則會彈出警告提示。
+
+---
+
+## 5. 未來移植至 macOS / Linux 需補齊的檔案
+
+目前結構已透過檔名後綴與 build tag 隔離平台程式碼，非 Windows 平台皆可編譯且不支援功能回傳 `ErrNotSupported`（不 panic）。未來要完整支援 macOS／Linux 時，只需補齊以下檔案：
+
+| 功能 | macOS (`darwin`) | Linux (`linux`) |
+|---|---|---|
+| 關機／取消關機 | `internal/power/power_darwin.go` | `internal/power/power_linux.go` |
+| 開機自動啟動 | `internal/autostart/autostart_darwin.go`（`~/Library/LaunchAgents/`） | `internal/autostart/autostart_linux.go`（`~/.config/autostart/*.desktop`） |
+| GPU 指標（選用） | `internal/metrics/gpu_other.go`（可拆 `gpu_darwin.go`） | `internal/metrics/gpu_other.go`（可拆 `gpu_linux.go`，支援 NVML / sysfs） |
+| 系統確認對話框 | `internal/tray/dialog_other.go`（拆 `dialog_darwin.go`） | `internal/tray/dialog_other.go`（拆 `dialog_linux.go`） |
+| 安裝腳本 | `scripts/darwin/` | `scripts/linux/` |

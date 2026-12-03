@@ -1,0 +1,206 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"wolagent/internal/metrics"
+	"wolagent/internal/power"
+)
+
+type stubMetrics struct {
+	snap metrics.Snapshot
+}
+
+func (s stubMetrics) GetSnapshot(_ context.Context) metrics.Snapshot {
+	return s.snap
+}
+
+type stubPower struct {
+	shutdownErr error
+	cancelRes   power.CancelResult
+	cancelErr   error
+}
+
+func (s stubPower) Shutdown() error { return s.shutdownErr }
+func (s stubPower) Cancel() (power.CancelResult, error) {
+	return s.cancelRes, s.cancelErr
+}
+
+func loadGolden(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatalf("read golden %s: %v", name, err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func ptrF(v float64) *float64 { return &v }
+func ptrI(v int64) *int64     { return &v }
+func ptrS(v string) *string   { return &v }
+
+func TestHealthMatchesDotNetGolden(t *testing.T) {
+	h := NewHandler(Dependencies{
+		APIKey: "secret-key",
+		HealthProvider: func(_ context.Context) HealthResponse {
+			return HealthResponse{
+				Hostname:  "DESKTOP-EXAMPLE",
+				MAC:       "02:00:00:00:00:01",
+				UptimeSec: 6540,
+			}
+		},
+		Metrics: stubMetrics{},
+		Power:   stubPower{},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200", rec.Code)
+	}
+	got := strings.TrimSpace(rec.Body.String())
+	want := loadGolden(t, "health.golden.json")
+	if got != want {
+		t.Fatalf("GET /health JSON mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
+}
+
+func TestMetricsMatchesDotNetGoldenFullAndNulls(t *testing.T) {
+	fullSnap := metrics.Snapshot{
+		Ts:  "2026-12-03T08:00:00Z",
+		CPU: &metrics.CPUMetrics{Usage: ptrF(23.5), Name: ptrS("AMD Ryzen 5 3600")},
+		Mem: &metrics.MemMetrics{UsedMB: 14200, TotalMB: 32768},
+		GPU: &metrics.GPUMetrics{
+			Name:        ptrS("NVIDIA GeForce RTX 3060 Ti"),
+			Usage:       ptrF(8.0),
+			VramUsedMB:  ptrI(1800),
+			VramTotalMB: ptrI(8192),
+			TempC:       ptrF(41.0),
+		},
+		Disks:     []metrics.DiskMetrics{{Name: "C:", UsedGB: 410.2, TotalGB: 931.5}},
+		Net:       &metrics.NetMetrics{RxKBps: 120.5, TxKBps: 8.1},
+		UptimeSec: 3600,
+	}
+
+	hFull := NewHandler(Dependencies{
+		APIKey:         "test-api-key",
+		HealthProvider: func(context.Context) HealthResponse { return HealthResponse{} },
+		Metrics:        stubMetrics{snap: fullSnap},
+		Power:          stubPower{},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("X-API-Key", "test-api-key")
+	rec := httptest.NewRecorder()
+	hFull.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d, want 200", rec.Code)
+	}
+	if got, want := strings.TrimSpace(rec.Body.String()), loadGolden(t, "metrics_full.golden.json"); got != want {
+		t.Fatalf("GET /metrics full JSON mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
+
+	nullSnap := metrics.Snapshot{
+		Ts:  "2026-12-03T08:00:00Z",
+		CPU: &metrics.CPUMetrics{Usage: ptrF(23.5), Name: ptrS("AMD Ryzen 5 3600")},
+		Mem: &metrics.MemMetrics{UsedMB: 14200, TotalMB: 32768},
+		GPU: &metrics.GPUMetrics{
+			Name:        ptrS("Intel UHD Graphics"),
+			Usage:       ptrF(8.0),
+			VramUsedMB:  nil,
+			VramTotalMB: nil,
+			TempC:       nil,
+		},
+		Disks:     []metrics.DiskMetrics{{Name: "C:", UsedGB: 410.2, TotalGB: 931.5}},
+		Net:       nil,
+		UptimeSec: 3600,
+	}
+
+	hNulls := NewHandler(Dependencies{
+		APIKey:         "test-api-key",
+		HealthProvider: func(context.Context) HealthResponse { return HealthResponse{} },
+		Metrics:        stubMetrics{snap: nullSnap},
+		Power:          stubPower{},
+	})
+
+	// Also verify legacy X-Token header compatibility
+	req2 := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req2.Header.Set("X-Token", "test-api-key")
+	rec2 := httptest.NewRecorder()
+	hNulls.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("status=%d with legacy X-Token, want 200", rec2.Code)
+	}
+	if got, want := strings.TrimSpace(rec2.Body.String()), loadGolden(t, "metrics_nulls.golden.json"); got != want {
+		t.Fatalf("GET /metrics nulls JSON mismatch:\ngot:  %s\nwant: %s", got, want)
+	}
+}
+
+func TestAuthRejectsMissingOrWrongKeyAndAcceptsLegacyXToken(t *testing.T) {
+	h := NewHandler(Dependencies{
+		APIKey:         "my-secret",
+		HealthProvider: func(context.Context) HealthResponse { return HealthResponse{} },
+		Metrics:        stubMetrics{},
+		Power:          stubPower{cancelRes: power.CancelResult{Cancelled: true}},
+	})
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		header string
+		value  string
+		want   int
+	}{
+		{http.MethodGet, "/metrics", "", "", http.StatusUnauthorized},
+		{http.MethodGet, "/metrics", "X-API-Key", "wrong", http.StatusUnauthorized},
+		{http.MethodGet, "/metrics", "X-API-Key", "my-secret", http.StatusOK},
+		{http.MethodGet, "/metrics", "X-Token", "my-secret", http.StatusOK},
+		{http.MethodPost, "/power/shutdown", "", "", http.StatusUnauthorized},
+		{http.MethodPost, "/power/shutdown", "X-API-Key", "wrong", http.StatusUnauthorized},
+		{http.MethodPost, "/power/shutdown", "X-API-Key", "my-secret", http.StatusOK},
+		{http.MethodPost, "/power/shutdown", "X-Token", "my-secret", http.StatusOK},
+		{http.MethodPost, "/power/cancel", "X-API-Key", "my-secret", http.StatusOK},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.header != "" {
+			req.Header.Set(tc.header, tc.value)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (%s=%s): got %d, want %d", tc.method, tc.path, tc.header, tc.value, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusUnauthorized && rec.Body.Len() != 0 {
+			t.Errorf("%s %s 401 should have empty body, got %q", tc.method, tc.path, rec.Body.String())
+		}
+	}
+}
+
+func TestPowerReturns501WhenUnsupported(t *testing.T) {
+	h := NewHandler(Dependencies{
+		APIKey:         "key",
+		HealthProvider: func(context.Context) HealthResponse { return HealthResponse{} },
+		Metrics:        stubMetrics{},
+		Power:          stubPower{shutdownErr: power.ErrNotSupported, cancelErr: power.ErrNotSupported},
+	})
+
+	for _, path := range []string{"/power/shutdown", "/power/cancel"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("X-API-Key", "key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotImplemented {
+			t.Errorf("POST %s: got %d, want 501", path, rec.Code)
+		}
+	}
+}

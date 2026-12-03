@@ -9,15 +9,10 @@ android/.idea/
 *.aab
 *.dex
 
-# .NET Agent & GUI
-agent/bin/
-agent/obj/
-agent/publish/
-agent.Tests/bin/
-agent.Tests/obj/
-agent-gui/bin/
-agent-gui/obj/
-agent-gui/publish/
+# Go Agent build outputs
+agent/dist/
+agent/wolagent.exe
+agent/wolagent
 
 .DS_Store
 Thumbs.db

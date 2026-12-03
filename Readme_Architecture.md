@@ -1,6 +1,6 @@
 # 專案架構文件（Readme_Architecture）
 
-本專案為桌上型 Wake-on-LAN 開關機與即時效能監控系統，包含 Android 手機端 App、Windows 主機端被動 HTTP Agent 服務、Agent 測試專案，以及 Windows QR Code 配對 GUI 工具。
+本專案為桌上型 Wake-on-LAN 開關機與即時效能監控系統，包含 Android 手機端 App 與 Go 單一行程系統匣主機端 Agent。
 
 ---
 
@@ -9,10 +9,8 @@
 - `docs/wol-monitor-architecture.md`：系統整體架構設計文件。
 - `android/`：Android 手機 App 專案（Kotlin + WebView 本地淺色 HTML/CSS + Canvas 2D，minSdk 24）。
 - `android/README.md`：Android App 編譯、`adb install -r` 安裝與配對指南。
-- `agent/`：Windows 主機 Agent 服務（.NET 10 LTS Worker Service + ASP.NET Core Minimal API）。
-- `agent/README.md`：Windows Agent 與 GUI 建置、測試、發佈、安裝／解除安裝與日誌檢視指南。
-- `agent.Tests/`：Windows Agent xUnit 單元測試專案。
-- `agent-gui/`：Windows 原生淺色 WinForms GUI 工具（顯示 API Key 與 MAC 配對 QR Code）。
+- `agent/`：Go 主機端單一行程系統匣程式（提供區網被動 HTTP API、按需效能監控與本機 QR Code 配對頁面；完整實作 Windows，並預留 macOS／Linux 跨平台結構）。
+- `agent/README.md`：Go 環境、建置、跨平台驗證、Windows 安裝／從舊版升級／解除安裝、日誌與移植指南。
 
 ---
 
@@ -56,30 +54,29 @@
 
 ---
 
-## Windows Agent（`agent/`）、測試（`agent.Tests/`）與配對 GUI（`agent-gui/`）
+## Go 主機端系統匣 Agent（`agent/`）
 
-### 背景服務（`agent/`）
-- `agent/WolAgent.csproj`：.NET 10 LTS Web／Worker Service 專案檔（`net10.0-windows`），整合 `Microsoft.Extensions.Hosting.WindowsServices` 與 `win-x64` self-contained 單一執行檔發佈設定。
-- `agent/Program.cs`：Windows Service 與 Kestrel HTTP 伺服器入口，監聽 `0.0.0.0:47800`（純被動 HTTP，不發送任何廣播或多播），註冊 `MetricsSamplerService` 並實作 `GET /health`（免驗證）、`GET /metrics`、`POST /power/shutdown` 與 `POST /power/cancel`（皆驗證 `X-API-Key`，顯式保留 JSON `null` 欄位）。
-- `agent/NetworkMacResolver.cs`：解析實體乙太網路卡 `NetworkInterface` 與 MAC（優先篩選狀態為 Up、有 IPv4 預設閘道且排除虛擬介面者），並支援由 `appsettings.json` 的 `Mac` 手動覆寫與正規化，供 `/health` 與網路速率共用。
-- `agent/PowerCommandRunner.cs`：封裝呼叫系統 `shutdown.exe /s /t 10`（延遲 10 秒關機）與 `shutdown.exe /a`（取消關機）。
-- `agent/Metrics/MetricsModels.cs`：`/metrics` 回傳快照與各指標 JSON 資料模型（`CpuMetrics`、`MemMetrics`、`GpuMetrics`、`DiskMetrics`、`NetMetrics`）。
-- `agent/Metrics/MetricsCalculators.cs`：Pure C# 差值與聚合計算函式（CPU 使用率差值、網路 RX/TX KB/s 速率、GPU `engtype_3D` instance 加總與上限 100）。
-- `agent/Metrics/Win32SystemProbes.cs`：P/Invoke `GetSystemTimes`、`GlobalMemoryStatusEx`、登錄檔 CPU 名稱、`DriveInfo`（僅 Fixed 且 Ready）與選定網卡 `GetIPStatistics()`。
-- `agent/Metrics/GpuProbe.cs`：以 DXGI 64-bit（含 Registry 備援）取得 GPU 名稱／VRAM 總量／LUID／廠商代碼，透過 PDH 英文效能計數器讀取 `GPU Engine`（`engtype_3D`）與 `GPU Adapter Memory`（`Dedicated Usage`），並於偵測到 NVIDIA 時以 `NativeLibrary.TryLoad` 動態載入 `nvml.dll` 讀取 GPU 溫度。
-- `agent/Metrics/MetricsSamplerService.cs`：每秒背景取樣並快取最新快照；30 秒無 `/metrics` 請求即暫停取樣，收到請求時立即喚醒（首筆最多等待 1.5 秒）；每個來源各自 `try/catch` 並以 5 分鐘節流寫入 EventLog。
-- `agent/appsettings.json`：服務設定檔（`Port`、`ApiKey`、`Mac` 與 EventLog 日誌設定）。
+### 模組與入口
+- `agent/go.mod`、`agent/go.sum`：Go module 與依賴鎖定（`fyne.io/systray`、`gopsutil/v4`、`go-qrcode`、`lumberjack.v2`、`golang.org/x/sys`）。
+- `agent/cmd/wolagent/main.go`：單一行程入口，設定 lumberjack 7 天輪替日誌（`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server、本機配對 server、按需監控取樣器與系統匣，並於退出時優雅關閉 HTTP server。
+- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 嵌入 Windows 執行檔圖示、manifest 與版本資訊。
 
-### 單元測試（`agent.Tests/`）
-- `agent.Tests/WolAgent.Tests.csproj`：.NET 10 xUnit 測試專案。
-- `agent.Tests/MetricsTests.cs`：測試 CPU 使用率差值、網路速率計算、GPU `engtype_3D` 加總／LUID 過濾／上限 100，以及 JSON 顯式 `null` 欄位序列化格式。
+### 內部套件（`agent/internal/`）
+- `internal/api/server.go`、`server_test.go`、`testdata/*.golden.json`：純被動 HTTP API（監聽 `0.0.0.0:47800`），提供 `GET /health`、`GET /metrics`、`POST /power/shutdown`、`POST /power/cancel`，以常數時間驗證 `X-API-Key`（相容舊 `X-Token`），並附 golden file 相容性測試。
+- `internal/metrics/`：
+  - `models.go`：`/metrics` JSON 資料模型（顯式保留 `null` 欄位）。
+  - `calculators.go`、`metrics_test.go`：Pure Go CPU 差值、網路速率、GPU `engtype_3D` 加總／上限 100 與 `null` JSON 測試。
+  - `collector.go`、`disks_windows.go`、`disks_other.go`：共用 `gopsutil/v4` 取樣（Windows 固定磁碟以 `GetDriveTypeW` 過濾、網路速率只算主要網卡），單來源錯誤隔離與 5 分鐘日誌節流。
+  - `gpu_windows.go`、`gpu_other.go`：Windows DXGI 64-bit（Registry 備援）顯卡名稱與 VRAM 總量、PDH `PdhAddEnglishCounterW` 讀取 `GPU Engine`（`engtype_3D`）與 `GPU Adapter Memory`（`Dedicated Usage`）、以及 `NewLazySystemDLL("nvml.dll")` 動態讀取 NVIDIA GPU 溫度；非 Windows 回傳 `nil`。
+  - `sampler.go`：每秒背景按需取樣器，30 秒無 `/metrics` 請求自動暫停，喚醒時等待首筆有效取樣（最多 1.5 秒）。
+- `internal/power/`：`power.go`、`power_windows.go`（`CREATE_NO_WINDOW` 執行 `shutdown /s /t 10` 與 `shutdown /a`）、`power_darwin.go`、`power_linux.go`（回傳 `ErrNotSupported`，API 回 `501`）。
+- `internal/netinfo/`：`netinfo.go`、`netinfo_test.go`，以 `net.Dial("udp", "8.8.8.8:53")` 找出對外介面並對應 `net.Interfaces()` 取得大寫 `:` 分隔 MAC，支援設定檔手動覆寫。
+- `internal/config/`：`config.go`、`paths_windows.go`（`C:\ProgramData\WolAgent\config.json` 與舊版 `C:\Program Files\WolAgent\appsettings.json` 遷移）、`paths_darwin.go`、`paths_linux.go`、`config_test.go`。
+- `internal/pairing/server.go`：僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair` 配對頁面與 `/qr.png` QR Code 圖片（編碼 `{"apiKey","mac","hostname"}`）。
+- `internal/autostart/`：`autostart.go`、`autostart_windows.go`（搭配 `HKLM Run` 與 `HKCU StartupApproved\Run` 控制目前使用者開機啟動狀態）、`autostart_darwin.go`、`autostart_linux.go`（stub）。
+- `internal/tray/`：`tray.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_*.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`。
 
-### 配對 QR Code GUI（`agent-gui/`）
-- `agent-gui/WolAgentGui.csproj`：.NET 10 WinForms 專案檔，引用 `QRCoder` 與 `System.ServiceProcess.ServiceController`，連結共用 `agent/NetworkMacResolver.cs`，支援 `win-x64` self-contained 單一執行檔發佈。
-- `agent-gui/Program.cs`：WinForms 入口。
-- `agent-gui/MainForm.cs`：原生淺色簡潔視窗，讀取 `C:\Program Files\WolAgent\appsettings.json`（或本機目錄設定檔）之 `ApiKey`、偵測主機 MAC 與 `WolAgent` 服務狀態，即時生成配對 QR Code（`{"apiKey","mac","hostname"}`），並提供 API Key 複製與重新整理按鈕。
-
-### 安裝與維運腳本
-- `agent/install.ps1`：需系統管理員權限（相容 Windows PowerShell 5.1 與 7），將 `WolAgent.exe` 與 `WolAgentGui.exe` 複製至 `C:\Program Files\WolAgent\`、首次安裝自動產生隨機 API Key（升級時自動將舊 `Token` 遷移至 `ApiKey`）寫入無 BOM UTF-8 `appsettings.json` 並顯示、透過 `sc.exe` 註冊開機自動啟動與失敗自動重啟的服務、新增僅限私人網路（Private）的 TCP 47800 防火牆規則並提醒檢查網路設定檔。
-- `agent/uninstall.ps1`：需系統管理員權限，停止並移除 `WolAgent` 服務、防火牆規則與安裝目錄。
-- `agent/README.md`：服務、測試與 GUI 建置、發佈、安裝、解除安裝與查看事件日誌操作說明。
+### Windows 安裝與維運腳本（`agent/scripts/windows/`）
+- `install.ps1`：需系統管理員權限，移除舊版 `.NET` 服務／執行檔、遷移設定至 `C:\ProgramData\WolAgent\config.json`、安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`、寫入 `HKLM Run`、建立私人網路專用 TCP 47800 與 ICMPv4 Echo（type 8）兩條防火牆規則，並透過 `explorer.exe` 以目前使用者身分（非系統管理員）啟動程式。
+- `uninstall.ps1`：需系統管理員權限，結束程式並移除 Run 項目、兩條防火牆規則、安裝目錄與 `ProgramData` 設定。
+- `agent/README.md`：Go 安裝、建置、測試、安裝／升級／解除安裝、日誌與跨平台移植指南。
