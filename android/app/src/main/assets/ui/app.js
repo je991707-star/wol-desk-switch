@@ -1,11 +1,10 @@
 (function () {
   var HOLD_MS = 2000;
   var ERROR_FADE_MS = 5000;
-  var BOOT_RECT_PERIMETER = 808;
+  var BOOT_RING_CIRCUMFERENCE = 678.58;
 
   var currentState = null;
   var settingsWasOpen = false;
-  var expandedField = null;
 
   var powerTouchActive = false;
   var holdTimer = null;
@@ -18,13 +17,13 @@
   var lastStateError = null;
   var lastMetricsAuthError = false;
   var errorFadeTimer = null;
+  var errorHideTimer = null;
 
   var lastCpuSegCount = -1;
   var lastGpuSegCount = -1;
   var cachedDiskKey = "";
   var cachedDiskNodes = [];
   var hasMetricsData = false;
-  var lastMetricsState = null;
 
   // Views & header
   var mainView = document.getElementById("main-view");
@@ -32,6 +31,7 @@
   var hostTitle = document.getElementById("host-title");
   var hostIp = document.getElementById("host-ip");
 
+  var statusFooter = document.getElementById("status-footer");
   var statusLedLand = document.getElementById("status-led-land");
   var statusLineLand = document.getElementById("status-line-land");
   var statusLed = document.getElementById("status-led");
@@ -40,8 +40,8 @@
 
   // Power stage
   var powerStage = document.getElementById("power-stage");
-  var bootBorder = document.getElementById("boot-border");
-  var bootBorderProgress = document.getElementById("boot-border-progress");
+  var bootRing = document.getElementById("boot-ring");
+  var bootMaskArc = document.getElementById("boot-mask-arc");
   var powerBtn = document.getElementById("power-btn");
   var powerLabel = document.getElementById("power-label");
   var powerCaption = document.getElementById("power-caption");
@@ -84,13 +84,6 @@
 
   // Settings elements
   var btnSave = document.getElementById("btn-save");
-  var dispName = document.getElementById("disp-name");
-  var dispMac = document.getElementById("disp-mac");
-  var dispFixedIp = document.getElementById("disp-fixed-ip");
-  var dispBroadcast = document.getElementById("disp-broadcast");
-  var dispApiKey = document.getElementById("disp-apikey");
-  var dispTimeout = document.getElementById("disp-timeout");
-
   var inputName = document.getElementById("input-name");
   var inputMac = document.getElementById("input-mac");
   var inputFixedIp = document.getElementById("input-fixed-ip");
@@ -101,16 +94,12 @@
   var errMac = document.getElementById("err-mac");
   var errFixedIp = document.getElementById("err-fixed-ip");
   var errBroadcast = document.getElementById("err-broadcast");
-  var hintBroadcast = document.getElementById("hint-broadcast");
-  var hintApiKey = document.getElementById("hint-apikey");
   var errTimeout = document.getElementById("err-timeout");
   var qrFeedback = document.getElementById("qr-feedback");
 
   var diagIp = document.getElementById("diag-ip");
   var diagPing = document.getElementById("diag-ping");
   var diagHealth = document.getElementById("diag-health");
-
-  var cfgItems = document.querySelectorAll(".cfg-item");
 
   function bridge() {
     return window.AndroidBridge || null;
@@ -210,21 +199,28 @@
 
   function showTransientError(msg) {
     var text = formatErrorText(msg);
-    if (!text) {
-      return;
-    }
+    if (!text) return;
     if (text === lastErrorDisplayed && errorLine.className.indexOf("visible") >= 0) {
       return;
     }
     lastErrorDisplayed = text;
-    errorLine.textContent = text;
-    errorLine.className = "error-line visible";
     if (errorFadeTimer !== null) {
       clearTimeout(errorFadeTimer);
+      errorFadeTimer = null;
     }
+    if (errorHideTimer !== null) {
+      clearTimeout(errorHideTimer);
+      errorHideTimer = null;
+    }
+    errorLine.textContent = text;
+    errorLine.className = "error-line visible";
     errorFadeTimer = setTimeout(function () {
       errorLine.className = "error-line";
       errorFadeTimer = null;
+      errorHideTimer = setTimeout(function () {
+        errorLine.className = "error-line hidden";
+        errorHideTimer = null;
+      }, 360);
     }, ERROR_FADE_MS);
   }
 
@@ -233,8 +229,12 @@
       clearTimeout(errorFadeTimer);
       errorFadeTimer = null;
     }
+    if (errorHideTimer !== null) {
+      clearTimeout(errorHideTimer);
+      errorHideTimer = null;
+    }
     lastErrorDisplayed = null;
-    errorLine.className = "error-line";
+    errorLine.className = "error-line hidden";
     errorLine.textContent = "";
   }
 
@@ -264,7 +264,7 @@
     sheetMask.classList.add("hidden");
   }
 
-  // ==================== OFF 開機按鈕 ====================
+  // ==================== OFF 圓形開機鍵 ====================
   function onPowerTouchStart() {
     if (!currentState || currentState.status !== "OFF") return;
     powerBtn.classList.add("pressed");
@@ -506,8 +506,6 @@
   }
 
   function renderMetrics(payload) {
-    lastMetricsState = payload;
-
     if (!payload || payload.state === "idle") {
       hasMetricsData = false;
       lastMetricsAuthError = false;
@@ -547,7 +545,7 @@
     metricsEmptyHint.classList.add("hidden");
     var d = payload.data;
 
-    // CPU（忽略任何溫度）
+    // CPU
     if (d.cpu && (isFiniteNum(d.cpu.usage) || d.cpu.name)) {
       blockCpu.classList.remove("hidden");
       var cname = d.cpu.name || "";
@@ -564,7 +562,7 @@
       blockCpu.classList.add("hidden");
     }
 
-    // GPU（嚴格忽略 tempC，不顯示溫度）
+    // GPU（忽略 tempC）
     var g = d.gpu;
     if (g && (isFiniteNum(g.usage) || g.name)) {
       blockGpu.classList.remove("hidden");
@@ -582,23 +580,23 @@
       blockGpu.classList.add("hidden");
     }
 
-    // 記憶體
+    // 記憶體（依 PNG 標示 GB）
     if (d.mem && isFiniteNum(d.mem.usedMB) && isFiniteNum(d.mem.totalMB) && d.mem.totalMB > 0) {
       rowMem.classList.remove("hidden");
-      valMem.textContent = formatMbToGb(d.mem.usedMB) + " / " + formatMbToGb(d.mem.totalMB) + " GiB";
+      valMem.textContent = formatMbToGb(d.mem.usedMB) + " / " + formatMbToGb(d.mem.totalMB) + " GB";
     } else {
       rowMem.classList.add("hidden");
     }
 
-    // 顯示記憶體
+    // 顯示記憶體（依 PNG 標示 GB）
     if (g && isFiniteNum(g.vramUsedMB) && isFiniteNum(g.vramTotalMB) && g.vramTotalMB > 0) {
       rowVram.classList.remove("hidden");
-      valVram.textContent = formatMbToGb(g.vramUsedMB) + " / " + formatMbToGb(g.vramTotalMB) + " GiB";
+      valVram.textContent = formatMbToGb(g.vramUsedMB) + " / " + formatMbToGb(g.vramTotalMB) + " GB";
     } else {
       rowVram.classList.add("hidden");
     }
 
-    // 磁碟剩餘
+    // 磁碟剩餘（依 PNG 與 1024 進位標示 GiB）
     updateDisksDom(d.disks);
 
     // 下載 / 上傳
@@ -620,91 +618,8 @@
     refreshLastVisibleSpecRow();
   }
 
-  // ==================== 設定頁（點擊展開列編輯） ====================
-  function setExpandedField(fieldName) {
-    expandedField = fieldName;
-    for (var i = 0; i < cfgItems.length; i++) {
-      var item = cfgItems[i];
-      var f = item.getAttribute("data-field");
-      var editor = item.querySelector(".cfg-editor");
-      if (f === fieldName) {
-        editor.classList.remove("hidden");
-        var inp = editor.querySelector("input");
-        if (inp) {
-          setTimeout((function (el) {
-            return function () { el.focus(); };
-          })(inp), 30);
-        }
-      } else {
-        editor.classList.add("hidden");
-      }
-    }
-    syncSettingDisplays();
-  }
-
-  for (var idx = 0; idx < cfgItems.length; idx++) {
-    (function (item) {
-      var summary = item.querySelector(".cfg-summary");
-      var fieldName = item.getAttribute("data-field");
-      summary.addEventListener("click", function () {
-        if (expandedField === fieldName) {
-          setExpandedField(null);
-        } else {
-          setExpandedField(fieldName);
-        }
-      });
-    })(cfgItems[idx]);
-  }
-
-  function syncSettingDisplays() {
-    var nameVal = inputName.value.trim();
-    dispName.textContent = nameVal || "主力機";
-    dispName.className = nameVal ? "cfg-value" : "cfg-value is-empty";
-
-    var macRaw = inputMac.value.trim();
-    if (!macRaw) {
-      dispMac.textContent = "未設定";
-      dispMac.className = "cfg-value tabular is-empty";
-    } else {
-      dispMac.textContent = normalizeMac(macRaw) || macRaw;
-      dispMac.className = "cfg-value tabular";
-    }
-
-    var fixedVal = inputFixedIp.value.trim();
-    dispFixedIp.textContent = fixedVal || "未設定";
-    dispFixedIp.className = fixedVal ? "cfg-value tabular" : "cfg-value tabular is-empty";
-
-    var bcVal = inputBroadcast.value.trim();
-    var detected = currentState && currentState.detectedBroadcast ? currentState.detectedBroadcast : "";
-    if (bcVal) {
-      dispBroadcast.textContent = bcVal;
-      dispBroadcast.className = "cfg-value tabular";
-    } else if (detected) {
-      dispBroadcast.textContent = detected;
-      dispBroadcast.className = "cfg-value tabular is-empty";
-    } else {
-      dispBroadcast.textContent = "自動推算";
-      dispBroadcast.className = "cfg-value tabular is-empty";
-    }
-    hintBroadcast.textContent = detected ? ("目前自動推算：" + detected) : "留空將由 Wi-Fi DHCP 自動推算";
-
-    var keyVal = inputApiKey.value.trim();
-    if (!keyVal) {
-      dispApiKey.textContent = "未設定";
-      dispApiKey.className = "cfg-value tabular is-empty";
-    } else {
-      dispApiKey.textContent = "••••••••••••";
-      dispApiKey.className = "cfg-value tabular";
-    }
-
-    var tVal = inputTimeout.value.trim();
-    dispTimeout.textContent = (tVal || "120") + " 秒";
-    dispTimeout.className = "cfg-value tabular";
-  }
-
+  // ==================== 設定頁（常駐可編輯欄位） ====================
   function validateSettingsForm() {
-    syncSettingDisplays();
-
     var macRaw = inputMac.value.trim();
     var macOk = isValidMac(macRaw);
     if (!macRaw) {
@@ -759,12 +674,11 @@
     inputMac.value = state.mac || "";
     inputFixedIp.value = state.fixedIp || "";
     inputBroadcast.value = state.broadcastOverride || "";
+    inputBroadcast.placeholder = state.detectedBroadcast || "未設定";
     inputApiKey.value = state.apiKey || "";
     inputTimeout.value = String(state.bootTimeoutSec || 120);
     qrFeedback.className = "qr-feedback hidden";
     qrFeedback.textContent = "";
-    hintApiKey.classList.add("hidden");
-    setExpandedField(null);
     validateSettingsForm();
   }
 
@@ -776,11 +690,6 @@
   document.getElementById("btn-back").addEventListener("click", function () {
     var b = bridge();
     if (b && b.onCloseSettings) b.onCloseSettings();
-  });
-
-  document.getElementById("btn-refresh-broadcast").addEventListener("click", function () {
-    var b = bridge();
-    if (b && b.onRefreshBroadcast) b.onRefreshBroadcast();
   });
 
   document.getElementById("btn-scan-qr").addEventListener("click", function () {
@@ -810,7 +719,6 @@
     var prevStatus = currentState ? currentState.status : null;
     currentState = state;
 
-    // 連線診斷列即時更新
     diagIp.textContent = state.resolvedIpDisplay || "—";
     diagPing.textContent = state.lastPingText || "—";
     diagHealth.textContent = state.lastHealthResultText || "尚未探測";
@@ -823,6 +731,7 @@
       if (!settingsWasOpen) {
         populateSettingsForm(state);
       } else {
+        inputBroadcast.placeholder = state.detectedBroadcast || "未設定";
         validateSettingsForm();
       }
       settingsWasOpen = true;
@@ -852,6 +761,7 @@
     if (st === "ONLINE" || st === "SHUTTING_DOWN") {
       powerStage.classList.add("hidden");
       monitorStage.classList.remove("hidden");
+      statusFooter.classList.add("is-monitor");
 
       if (st === "SHUTTING_DOWN") {
         closeShutdownSheet();
@@ -859,8 +769,8 @@
         monitorStage.classList.add("is-shutting-down");
         holdBtnPort.disabled = true;
         holdBtnLand.disabled = true;
-        holdLabelPort.textContent = "關機中…";
-        holdLabelLand.textContent = "關機中…";
+        holdLabelPort.textContent = "關機中";
+        holdLabelLand.textContent = "關機中";
         setStatusLed("led-offline led-blink", "狀態　關機中");
       } else {
         monitorStage.classList.remove("is-shutting-down");
@@ -876,42 +786,46 @@
     // OFF / BOOTING / WAITING_LOGIN
     closeShutdownSheet();
     cancelHoldShutdown();
+    monitorStage.classList.remove("is-shutting-down");
+    statusFooter.classList.remove("is-monitor");
     monitorStage.classList.add("hidden");
     powerStage.classList.remove("hidden");
 
     if (st === "OFF") {
-      bootBorder.classList.add("hidden");
+      bootRing.classList.add("hidden");
       powerBtn.disabled = false;
       powerBtn.className = "power-btn state-off";
       powerLabel.textContent = "開機";
       if (!state.isHostConfigured) {
-        powerCaption.textContent = "請先點右上角「設定」配對主機";
-        powerCaption.classList.remove("hidden");
+        powerCaption.textContent = "請先點右上角設定配對主機";
+        powerCaption.classList.remove("is-hidden-opacity");
       } else {
-        powerCaption.classList.add("hidden");
+        powerCaption.textContent = "登入 Windows 後可監控與關機";
+        powerCaption.classList.add("is-hidden-opacity");
       }
       setStatusLed("led-offline", "狀態　關機");
     } else if (st === "BOOTING") {
-      bootBorder.classList.remove("hidden");
+      bootRing.classList.remove("hidden");
       powerBtn.disabled = true;
       powerBtn.className = "power-btn state-booting";
       powerLabel.textContent = "開機中";
-      powerCaption.classList.add("hidden");
+      powerCaption.textContent = "登入 Windows 後可監控與關機";
+      powerCaption.classList.add("is-hidden-opacity");
 
       var elapsed = state.transitionElapsedSec || 0;
       var timeout = state.bootTimeoutSec || 120;
-      var frac = clamp(elapsed / Math.max(1, timeout), 0.05, 1);
-      var filledLen = Math.round(BOOT_RECT_PERIMETER * frac);
-      bootBorderProgress.setAttribute("stroke-dasharray", filledLen + " " + BOOT_RECT_PERIMETER);
+      var frac = clamp(elapsed / Math.max(1, timeout), 0.06, 1);
+      var filledLen = (BOOT_RING_CIRCUMFERENCE * frac).toFixed(1);
+      bootMaskArc.setAttribute("stroke-dasharray", filledLen + " " + BOOT_RING_CIRCUMFERENCE);
 
       setStatusLed("led-online led-blink", "狀態　開機中　" + formatMmSs(elapsed));
     } else if (st === "WAITING_LOGIN") {
-      bootBorder.classList.add("hidden");
+      bootRing.classList.add("hidden");
       powerBtn.disabled = true;
       powerBtn.className = "power-btn state-waiting";
       powerLabel.textContent = "等待登入";
       powerCaption.textContent = "登入 Windows 後可監控與關機";
-      powerCaption.classList.remove("hidden");
+      powerCaption.classList.remove("is-hidden-opacity");
       setStatusLed("led-online", "狀態　已開機・等待登入");
     }
   };
@@ -938,7 +852,7 @@
       filled.push("主機名稱");
     }
 
-    qrFeedback.textContent = "已掃描填入：" + filled.join("、") + "，請按右上角「儲存」";
+    qrFeedback.textContent = "已掃描填入：" + filled.join("、") + "，請按右上角儲存";
     qrFeedback.className = "qr-feedback";
     validateSettingsForm();
   };

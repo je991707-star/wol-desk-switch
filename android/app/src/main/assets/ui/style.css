@@ -27,6 +27,7 @@ html, body {
   color: var(--ink);
   font-family: "Noto Sans CJK TC", "Noto Sans TC", "Droid Sans Fallback", sans-serif;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
 .hidden {
@@ -38,27 +39,43 @@ html, body {
 }
 
 .view {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px;
+  padding: 11px 15px;
   background-color: var(--surface);
 }
 
-.icon-sm {
+.monitor-stage.is-shutting-down {
+  opacity: 0.5;
+}
+
+.icon-nav {
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.icon-power-sm {
   width: 18px;
   height: 18px;
+  display: block;
   flex-shrink: 0;
 }
 
-.icon-md {
-  width: 20px;
-  height: 20px;
+.icon-qr {
+  width: 18px;
+  height: 18px;
+  display: block;
   flex-shrink: 0;
+  color: var(--ink-variant);
+  margin-right: 7px;
 }
 
-/* ==================== 頂部列 ==================== */
+/* ==================== 頂部列（390 -> 360 依 0.923 比例換算） ==================== */
 .top-header {
   display: flex;
   align-items: center;
@@ -75,18 +92,12 @@ html, body {
   flex-direction: column;
   min-width: 0;
   flex: 1;
-  margin-right: 12px;
-}
-
-.header-title-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
+  margin-right: 8px;
 }
 
 .host-title {
   margin: 0;
-  font-size: 24px;
+  font-size: 22px;
   line-height: 28px;
   font-weight: 700;
   letter-spacing: -0.25px;
@@ -96,47 +107,61 @@ html, body {
   text-overflow: ellipsis;
 }
 
-.host-ip {
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 16px;
+.header-meta {
+  display: flex;
+  flex-direction: column;
+  margin-top: 3px;
+}
+
+.land-status-row {
+  display: none;
+  align-items: center;
+}
+
+.land-status-text {
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
+  letter-spacing: 0.2px;
   color: var(--ink-variant);
 }
 
-.land-status-inline {
-  display: none;
-  align-items: center;
-  margin-left: 12px;
-  flex-shrink: 0;
+.host-ip {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: var(--ink-variant);
 }
 
-.settings-btn {
-  min-height: 48px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
+.icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 11px;
   background-color: transparent;
-  color: var(--ink);
+  color: var(--ink-variant);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 500;
   flex-shrink: 0;
   cursor: pointer;
+  outline: none;
+  transition: background-color 120ms linear, color 120ms linear;
 }
 
-.settings-btn:active {
+.icon-btn:active {
   background-color: var(--surface-container);
+  color: var(--ink);
 }
 
-.settings-btn-text {
-  margin-left: 6px;
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
-/* ==================== OFF / BOOTING / WAITING_LOGIN ==================== */
+/* ==================== OFF / BOOTING / WAITING_LOGIN 圓形電源鍵 ==================== */
 .power-stage {
   flex: 1;
   min-height: 0;
@@ -151,26 +176,28 @@ html, body {
 
 .power-frame {
   position: relative;
-  width: 216px;
-  height: 216px;
+  width: 206px;
+  height: 206px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.boot-border {
+.boot-ring {
   position: absolute;
   top: 0;
   left: 0;
-  width: 216px;
-  height: 216px;
+  width: 206px;
+  height: 206px;
+  transform: rotate(-90deg);
+  -webkit-transform: rotate(-90deg);
   pointer-events: none;
 }
 
 .power-btn {
-  width: 200px;
-  height: 200px;
-  border-radius: 12px;
+  width: 184px;
+  height: 184px;
+  border-radius: 9999px;
   border: 2px solid var(--primary);
   background-color: transparent;
   color: var(--primary);
@@ -206,14 +233,15 @@ html, body {
 }
 
 .power-svg {
-  width: 36px;
-  height: 36px;
-  margin-bottom: 10px;
+  width: 33px;
+  height: 33px;
+  margin-bottom: 7px;
+  display: block;
 }
 
 .power-label {
-  font-size: 18px;
-  line-height: 24px;
+  font-size: 17px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -223,12 +251,18 @@ html, body {
 }
 
 .power-caption {
-  margin: 20px 0 0 0;
-  font-size: 14px;
-  line-height: 20px;
+  margin: 22px 0 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
   text-align: center;
-  min-height: 20px;
+  min-height: 18px;
+  transition: opacity 120ms linear;
+}
+
+.power-caption.is-hidden-opacity {
+  opacity: 0;
 }
 
 /* ==================== ONLINE / SHUTTING_DOWN 儀表板 ==================== */
@@ -239,7 +273,7 @@ html, body {
   flex-direction: column;
   justify-content: space-between;
   padding-top: 10px;
-  padding-bottom: 6px;
+  padding-bottom: 0;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -252,11 +286,6 @@ html, body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: opacity 120ms linear;
-}
-
-.monitor-stage.is-shutting-down .monitor-body {
-  opacity: 0.45;
 }
 
 .mon-primary {
@@ -279,12 +308,12 @@ html, body {
 }
 
 .gauge-cpu {
-  padding-right: 12px;
+  padding-right: 11px;
   border-right: 1px solid var(--hairline);
 }
 
 .gauge-gpu {
-  padding-left: 12px;
+  padding-left: 14px;
 }
 
 .gauge-top-row {
@@ -294,9 +323,10 @@ html, body {
 }
 
 .gauge-label {
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
+  letter-spacing: 0.2px;
   color: var(--ink-variant);
 }
 
@@ -304,23 +334,25 @@ html, body {
   display: none;
   font-size: 11px;
   line-height: 15px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   color: var(--ink-variant);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-left: 8px;
+  margin-left: 7px;
 }
 
 .gauge-num-row {
   display: flex;
   align-items: baseline;
-  margin-top: 2px;
-  margin-bottom: 6px;
+  margin-top: 3px;
+  margin-bottom: 4px;
 }
 
 .gauge-num {
-  font-size: 32px;
-  line-height: 36px;
+  font-size: 30px;
+  line-height: 34px;
   font-weight: 700;
   letter-spacing: -0.5px;
   color: var(--ink);
@@ -328,24 +360,25 @@ html, body {
 
 .gauge-unit {
   margin-left: 4px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
 }
 
-/* 20 格分段式長條（純 Flexbox，無 Grid、無 flex gap） */
+/* 20 格分段式 LED 長條（純 Flexbox，無 Grid、無 flex gap） */
 .seg-bar {
   display: flex;
   flex-direction: row;
   width: 100%;
-  height: 8px;
+  height: 7px;
 }
 
 .seg {
   flex: 1;
   height: 100%;
   background-color: var(--surface-container-high);
-  margin-right: 2px;
+  margin-right: 3px;
 }
 
 .seg:last-child {
@@ -357,32 +390,34 @@ html, body {
 }
 
 .gauge-name-sub {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 16px;
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
+  letter-spacing: 0.2px;
   color: var(--ink-variant);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  min-height: 16px;
+  min-height: 15px;
 }
 
-/* 規格表（Hairline 分隔，無圓角卡片、無溫度） */
+/* 細線規格表（直向有上下外框線，列間 1px 分隔，上下留白均分） */
 .mon-specs {
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--hairline);
   border-bottom: 1px solid var(--hairline);
-  margin-top: 10px;
-  margin-bottom: 10px;
+  margin-top: auto;
+  margin-bottom: auto;
 }
 
 .spec-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 9px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -394,21 +429,21 @@ html, body {
 .spec-row-disks {
   flex-direction: column;
   align-items: stretch;
-  padding: 8px 0;
+  padding: 9px 0;
 }
 
 .spec-label {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
   font-weight: 400;
   color: var(--ink-variant);
   flex-shrink: 0;
-  margin-right: 12px;
+  margin-right: 10px;
 }
 
 .spec-val {
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--ink);
   text-align: right;
@@ -430,7 +465,7 @@ html, body {
 }
 
 .disk-item + .disk-item {
-  margin-top: 6px;
+  margin-top: 7px;
 }
 
 .disk-meta {
@@ -441,21 +476,23 @@ html, body {
 }
 
 .disk-name {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 18px;
+  font-weight: 400;
   color: var(--ink);
 }
 
 .disk-val {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 18px;
+  font-weight: 400;
   color: var(--ink);
   text-align: right;
 }
 
 .disk-track {
   width: 100%;
-  height: 6px;
+  height: 7px;
   background-color: var(--surface-container-high);
   overflow: hidden;
 }
@@ -469,13 +506,14 @@ html, body {
 .metrics-empty-hint {
   padding: 18px 0;
   text-align: center;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ink-variant);
 }
 
-/* 長按關機按鈕（12px 圓角矩形，由左至右橘色填滿） */
+/* 長按關機按鈕（12px 圓角矩形換算 11px，由左至右橘色填滿） */
 .shutdown-slot-port {
   flex-shrink: 0;
+  margin-top: 4px;
 }
 
 .shutdown-slot-land {
@@ -485,8 +523,8 @@ html, body {
 .hold-shutdown-btn {
   position: relative;
   width: 100%;
-  min-height: 54px;
-  border-radius: 12px;
+  min-height: 58px;
+  border-radius: 11px;
   border: 1px solid var(--primary);
   background-color: transparent;
   color: var(--ink);
@@ -503,13 +541,7 @@ html, body {
 }
 
 .hold-shutdown-btn:disabled {
-  border-color: var(--hairline);
-  color: var(--ink-variant);
   cursor: default;
-}
-
-.hold-shutdown-btn:disabled .hold-icon {
-  color: var(--ink-variant);
 }
 
 .hold-fill {
@@ -526,14 +558,14 @@ html, body {
   position: relative;
   z-index: 1;
   color: var(--primary);
-  margin-right: 8px;
+  margin-right: 7px;
 }
 
 .hold-label {
   position: relative;
   z-index: 1;
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 500;
 }
 
@@ -544,12 +576,12 @@ html, body {
 
 /* ==================== 錯誤提示列與底部狀態列 ==================== */
 .error-line {
-  min-height: 18px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
   color: var(--primary);
-  padding-bottom: 4px;
+  padding-top: 4px;
+  padding-bottom: 2px;
   opacity: 0;
   transition: opacity 350ms linear;
   flex-shrink: 0;
@@ -564,8 +596,8 @@ html, body {
 
 .status-footer {
   border-top: 1px solid var(--hairline);
-  padding-top: 10px;
-  padding-bottom: 2px;
+  padding-top: 11px;
+  padding-bottom: 6px;
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -573,12 +605,19 @@ html, body {
   -webkit-user-select: none;
 }
 
+/* 監控儀表板（_2）底部狀態列無分隔線且為 11px 淺灰 */
+.status-footer.is-monitor {
+  border-top: none;
+  padding-top: 10px;
+  padding-bottom: 2px;
+}
+
 .status-led {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   border-radius: 9999px;
   flex-shrink: 0;
-  margin-right: 8px;
+  margin-right: 7px;
 }
 
 .led-online {
@@ -602,26 +641,63 @@ html, body {
 .status-text {
   font-size: 13px;
   line-height: 18px;
+  font-weight: 400;
   color: var(--ink);
 }
 
-/* ==================== 橫向版面（1280×720 / 640×360 CSS px，免捲動） ==================== */
+.status-footer.is-monitor .status-text {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: var(--ink-variant);
+}
+
+/* ==================== 橫向版面（720x405 -> 640x360 依 0.889 比例換算） ==================== */
 @media (orientation: landscape) {
   .view {
-    padding: 8px 16px;
+    padding: 10px 14px;
   }
 
   .top-header {
-    padding-bottom: 6px;
+    padding-bottom: 7px;
+  }
+
+  .header-left {
+    flex-direction: row;
+    align-items: center;
   }
 
   .host-title {
-    font-size: 20px;
-    line-height: 24px;
+    font-size: 21px;
+    line-height: 26px;
+    flex-shrink: 0;
   }
 
-  .land-status-inline {
+  .header-meta {
+    margin-top: 0;
+    margin-left: 11px;
+    min-width: 0;
+  }
+
+  .land-status-row {
     display: flex;
+  }
+
+  .land-status-text,
+  .host-ip {
+    font-size: 11px;
+    line-height: 14px;
+  }
+
+  .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .icon-nav {
+    width: 21px;
+    height: 21px;
   }
 
   .status-footer {
@@ -629,8 +705,7 @@ html, body {
   }
 
   .monitor-stage {
-    padding-top: 8px;
-    padding-bottom: 2px;
+    padding-top: 10px;
   }
 
   .monitor-body {
@@ -639,7 +714,7 @@ html, body {
   }
 
   .mon-primary {
-    width: 42%;
+    width: 41.67%;
     border-right: 1px solid var(--hairline);
     padding-right: 14px;
     justify-content: space-between;
@@ -652,30 +727,47 @@ html, body {
   .gauge-cpu {
     padding-right: 0;
     border-right: none;
-    padding-bottom: 8px;
+    padding-bottom: 0;
   }
 
   .gauge-gpu {
     padding-left: 0;
-    padding-top: 8px;
+    margin-top: 10px;
+    padding-top: 7px;
     border-top: 1px solid var(--hairline);
   }
 
   .gauge-name-inline {
     display: block;
+    font-size: 11px;
+    line-height: 14px;
   }
 
   .gauge-name-sub {
     display: none;
   }
 
-  .gauge-num {
-    font-size: 28px;
-    line-height: 30px;
+  .gauge-num-row {
+    margin-top: 3px;
+    margin-bottom: 4px;
   }
 
-  .gauge-num-row {
-    margin-bottom: 4px;
+  .gauge-num {
+    font-size: 28px;
+    line-height: 32px;
+  }
+
+  .gauge-unit {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .seg-bar {
+    height: 7px;
+  }
+
+  .seg {
+    margin-right: 3px;
   }
 
   .shutdown-slot-port {
@@ -684,11 +776,16 @@ html, body {
 
   .shutdown-slot-land {
     display: block;
-    margin-top: 8px;
+    margin-top: 10px;
   }
 
   .hold-shutdown-btn {
-    min-height: 48px;
+    min-height: 55px;
+  }
+
+  .hold-label {
+    font-size: 14px;
+    line-height: 19px;
   }
 
   .mon-specs {
@@ -703,34 +800,53 @@ html, body {
   }
 
   .spec-row {
-    padding: 6px 0;
+    padding: 10px 0;
   }
 
   .spec-row-disks {
-    padding: 6px 0;
+    padding: 7px 0;
+  }
+
+  .spec-label {
+    font-size: 12px;
+    line-height: 17px;
   }
 
   .spec-val {
-    font-size: 15px;
-    line-height: 20px;
+    font-size: 14px;
+    line-height: 19px;
   }
 
   .disks-heading {
-    margin-bottom: 4px;
+    margin-bottom: 6px;
   }
 
   .disk-item + .disk-item {
-    margin-top: 4px;
+    margin-top: 7px;
+  }
+
+  .disk-meta {
+    margin-bottom: 3px;
+  }
+
+  .disk-name,
+  .disk-val {
+    font-size: 12px;
+    line-height: 17px;
+  }
+
+  .disk-track {
+    height: 7px;
   }
 
   .power-frame {
-    width: 172px;
-    height: 172px;
+    width: 174px;
+    height: 174px;
   }
 
-  .boot-border {
-    width: 172px;
-    height: 172px;
+  .boot-ring {
+    width: 174px;
+    height: 174px;
   }
 
   .power-btn {
@@ -745,62 +861,26 @@ html, body {
   }
 
   .power-caption {
-    margin-top: 10px;
-  }
-
-  .error-line {
-    padding-top: 2px;
-    padding-bottom: 0;
+    margin-top: 12px;
   }
 }
 
-/* ==================== 設定頁（_6） ==================== */
+/* ==================== 設定頁（_6：390 -> 360 依 0.923 比例換算，並收緊垂直間距以一屏容納） ==================== */
 .settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--hairline);
-  padding-bottom: 10px;
+  padding-bottom: 6px;
   flex-shrink: 0;
 }
 
 .settings-title {
   margin: 0;
-  font-size: 18px;
-  line-height: 24px;
+  font-size: 17px;
+  line-height: 22px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.header-action-btn {
-  min-width: 68px;
-  min-height: 48px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
-  background-color: transparent;
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.header-action-btn:active {
-  background-color: var(--surface-container);
-}
-
-.save-btn {
-  border-color: var(--primary);
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.save-btn:disabled {
-  border-color: var(--hairline);
-  color: var(--ink-variant);
-  opacity: 0.55;
-  cursor: default;
 }
 
 .settings-scroll {
@@ -808,164 +888,135 @@ html, body {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding-top: 4px;
-  padding-bottom: 24px;
+  padding-top: 2px;
+  padding-bottom: 8px;
 }
 
-.cfg-list {
+.settings-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.cfg-form {
   border-bottom: 1px solid var(--hairline);
 }
 
-.cfg-item {
+.cfg-row-wrap {
   border-bottom: 1px solid var(--hairline);
 }
 
-.cfg-item:last-child {
+.cfg-row-wrap:last-child {
   border-bottom: none;
 }
 
-.cfg-summary {
-  min-height: 58px;
-  padding: 12px 0;
+.cfg-row {
+  min-height: 48px;
+  padding: 5px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  cursor: pointer;
-}
-
-.cfg-summary:active {
-  background-color: var(--surface-container);
 }
 
 .cfg-label {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
   flex-shrink: 0;
-  margin-right: 12px;
-}
-
-.cfg-value {
-  font-size: 16px;
-  line-height: 22px;
-  font-weight: 500;
-  color: var(--ink);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-}
-
-.cfg-value.is-empty {
-  color: var(--ink-variant);
-  font-weight: 400;
-}
-
-.cfg-editor {
-  padding-bottom: 12px;
-}
-
-.cfg-inline-row {
-  display: flex;
-  align-items: center;
+  margin-right: 11px;
 }
 
 .cfg-input {
-  width: 100%;
-  height: 44px;
-  padding: 0 10px;
-  border: 1px solid var(--hairline);
-  border-radius: 0;
-  background-color: var(--surface-container);
-  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+  background-color: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  text-align: right;
   font-family: inherit;
-  font-size: 16px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink);
   outline: none;
 }
 
 .cfg-input:focus {
-  border-color: var(--primary);
-  background-color: var(--surface);
-}
-
-.cfg-input-flex {
-  flex: 1;
-  min-width: 0;
-}
-
-.cfg-sub-btn {
-  min-height: 44px;
-  padding: 0 12px;
-  margin-left: 8px;
-  border-radius: 12px;
-  border: 1px solid var(--hairline);
-  background-color: transparent;
   color: var(--ink);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
 }
 
-.cfg-sub-btn:active {
-  background-color: var(--surface-container);
+.cfg-input::-webkit-input-placeholder {
+  color: var(--ink-variant);
+  font-weight: 400;
+}
+
+.cfg-input-num::-webkit-inner-spin-button,
+.cfg-input-num::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.cfg-timeout-box {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.cfg-input-num {
+  flex: 0 0 auto;
+  width: 54px;
 }
 
 .cfg-unit {
-  margin-left: 8px;
-  font-size: 14px;
-  color: var(--ink-variant);
-  flex-shrink: 0;
-}
-
-.cfg-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 16px;
+  margin-left: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
 }
 
 .cfg-error {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 16px;
+  padding-bottom: 6px;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
   color: var(--primary);
+  text-align: right;
 }
 
-/* 全寬橘色掃描 QR 按鈕 */
+/* 掃描 QR Code 按鈕（外框樣式，完全依照設定.png） */
 .qr-btn {
-  margin-top: 20px;
+  margin-top: 16px;
   width: 100%;
-  min-height: 54px;
-  padding: 0 16px;
-  border-radius: 12px;
-  border: 1px solid var(--primary);
-  background-color: var(--primary);
-  color: var(--on-primary-white);
+  min-height: 50px;
+  padding: 0 15px;
+  border-radius: 11px;
+  border: 1px solid var(--hairline);
+  background-color: transparent;
+  color: var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: inherit;
-  font-size: 16px;
-  font-weight: 600;
   cursor: pointer;
+  outline: none;
+  transition: background-color 120ms linear;
 }
 
 .qr-btn:active {
-  opacity: 0.88;
+  background-color: var(--surface-container);
 }
 
-.qr-icon {
-  margin-right: 8px;
+.qr-btn-text {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink);
 }
 
 .qr-feedback {
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: 12px;
   line-height: 16px;
   color: var(--ink-variant);
@@ -977,15 +1028,17 @@ html, body {
 
 /* 連線診斷 */
 .diag-section {
-  margin-top: 24px;
+  margin-top: 16px;
 }
 
 .diag-title {
-  font-size: 12px;
-  line-height: 16px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
+  letter-spacing: 0.2px;
   color: var(--ink-variant);
-  padding-bottom: 8px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -997,7 +1050,7 @@ html, body {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 12px 0;
+  padding: 9px 0;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -1006,11 +1059,12 @@ html, body {
 }
 
 .diag-label {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
   flex-shrink: 0;
-  margin-right: 12px;
+  margin-right: 11px;
 }
 
 .diag-val {
@@ -1022,14 +1076,14 @@ html, body {
   word-break: break-all;
 }
 
-/* ==================== 底部面板關機確認（div 遮罩，不用 <dialog>） ==================== */
+/* ==================== 底部面板關機確認（div 遮罩，不使用 <dialog>） ==================== */
 .sheet-mask {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(26, 26, 24, 0.42);
+  background-color: rgba(26, 26, 24, 0.40);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1041,25 +1095,27 @@ html, body {
   background-color: var(--surface);
   border-top: 1px solid var(--hairline);
   border-radius: 0;
-  padding: 24px 16px 20px 16px;
+  padding: 22px;
 }
 
 .sheet-head {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
 }
 
 .sheet-title {
   margin: 0 0 4px 0;
-  font-size: 24px;
-  line-height: 30px;
+  font-size: 22px;
+  line-height: 28px;
   font-weight: 700;
+  letter-spacing: -0.25px;
   color: var(--ink);
 }
 
 .sheet-body {
   margin: 0;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
   color: var(--ink-variant);
 }
 
@@ -1070,19 +1126,21 @@ html, body {
 
 .sheet-btn {
   flex: 1;
-  min-height: 56px;
-  border-radius: 12px;
+  min-height: 52px;
+  border-radius: 11px;
   font-family: inherit;
   cursor: pointer;
+  outline: none;
 }
 
 .sheet-btn-cancel {
   border: 1px solid var(--hairline);
   background-color: transparent;
   color: var(--ink);
-  font-size: 16px;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 500;
-  margin-right: 12px;
+  margin-right: 11px;
 }
 
 .sheet-btn-cancel:active {
@@ -1094,9 +1152,10 @@ html, body {
   background-color: var(--primary);
   color: var(--on-primary-white);
   font-size: 18px;
+  line-height: 24px;
   font-weight: 700;
 }
 
 .sheet-btn-confirm:active {
-  opacity: 0.88;
+  opacity: 0.9;
 }
