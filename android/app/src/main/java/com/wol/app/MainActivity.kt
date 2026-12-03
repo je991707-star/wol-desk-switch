@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
         applyImmersiveMode()
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#F3F2EE"))
+            setBackgroundColor(Color.parseColor("#EFEDE7"))
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER

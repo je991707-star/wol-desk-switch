@@ -7,7 +7,7 @@
 ## 目錄總覽
 
 - `docs/wol-monitor-architecture.md`：系統整體架構設計文件。
-- `android/`：Android 手機 App 專案（Kotlin + WebView 本地淺色 HTML/CSS + Canvas 2D，minSdk 24）。
+- `android/`：Android 手機 App 專案（Kotlin + WebView 本地離線 DeskPulse 淺紙白介面，minSdk 24）。
 - `android/README.md`：Android App 編譯、`adb install -r` 安裝與配對指南。
 - `agent/`：Go 主機端單一行程系統匣程式（提供區網被動 HTTP API、按需效能監控與本機 QR Code 配對頁面；完整實作 Windows，並預留 macOS／Linux 跨平台結構）。
 - `agent/README.md`：Go 環境、建置、跨平台驗證、Windows 安裝／從舊版升級／解除安裝、日誌與移植指南。
@@ -23,12 +23,12 @@
 - `android/gradle/libs.versions.toml`：Version Catalog，鎖定 AGP、Kotlin、Activity/Lifecycle、Coroutines、DataStore、kotlinx.serialization、`zxing-android-embedded`（離線 QR 掃描）與 JUnit 版本（皆支援 `minSdk 24`）。
 - `android/app/build.gradle.kts`：`:app` 模組建置腳本（`minSdk 24`、`compileSdk 37`、`targetSdk 37`）。
 - `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`，以及標準 `LAUNCHER` 入口。
-- `android/app/src/main/res/`：App 名稱、淺色無標題列主題（`#F3F2EE`）、Android 7.x 相容 PNG 圖示與 API 26+ Adaptive Icon。
+- `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、Android 7.x 相容 PNG 圖示與 API 26+ Adaptive Icon。
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
-- `index.html`：淺暖灰白主畫面（非 `ONLINE` 顯示單一大按鈕；`ONLINE` 顯示監控儀表板與頂部縮小版「長按關機」按鈕、右上角「設定」按鈕）、設定頁（含連線診斷資訊與「掃描 QR」按鈕）及關機確認對話框。
-- `style.css`：樸實低飽和淺色純 Flexbox 樣式（不含 CSS Grid、CSS 變數與外部函式庫），支援直向與橫向（`@media (orientation: landscape)`）免捲動版面，相容 Android 7.0 內建 WebView。
-- `app.js`：ES5 相容前端邏輯，負責狀態渲染、`window.onMetrics(...)` 增量 DOM 更新（不重建既有 DOM）、原生 Canvas 2D 60 筆 CPU／GPU 折線圖（離開 `ONLINE` 清空歷史）、null 欄位隱藏、2 秒長按關機確認流程、表單驗證與 `AndroidBridge` 雙向通訊。
+- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線介面，頂部含主機名稱／目前 IP 與外框「設定」按鈕（≥ 48px）；非 `ONLINE`（`OFF`／`BOOTING`／預留 `WAITING_LOGIN`）顯示中央 `12px` 圓角矩形電源鍵（開機中沿外框繪製 SVG 分段進度）；`ONLINE`／`SHUTTING_DOWN` 顯示 CPU／GPU 20 格分段式長條、細線分隔規格表（記憶體、顯示記憶體、磁碟剩餘、下載／上傳、開機時間，不顯示溫度）與 2 秒橫向橘色填滿「長按關機」按鈕；底部為 10px LED 狀態列與上方暫態錯誤行；另含 div 遮罩底部面板式關機確認對話框，以及採點擊列展開編輯、全寬橘色掃描 QR 按鈕與連線診斷（含預留 `ping` 欄位）之設定頁。
+- `style.css`：集中於 `:root` 的 DeskPulse 色彩 CSS 變數與純 Flexbox 樣式（零外部依賴、不含 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），支援直向與橫向（`@media (orientation: landscape)`）免捲動版面與 1.2s LED 閃爍動畫，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
+- `app.js`：純 ES5 前端邏輯，負責五狀態渲染（預留 `WAITING_LOGIN`）、`window.onMetrics(...)` 增量 DOM 更新（原地更新文字／寬度／20 格分段 class，不重建 DOM；記憶體／VRAM／磁碟依 Go Agent 1024 為底統一標示 `GiB`，磁碟顯示剩餘／總量，忽略 `tempC`）、null 欄位隱藏、2 秒長按關機（提前放開即時取消）、錯誤訊息 5 秒淡出、設定頁點擊展開與 API Key 折疊遮罩、即時表單驗證與 `AndroidBridge` 雙向通訊。
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/app/`）
 - `MainActivity.kt`：應用程式入口，負責沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 HTML/CSS WebView、`AndroidBridge`（`@JavascriptInterface`）、以 `window.onMetrics(...)` 推送監控 JSON、ZXing QR Code 掃描（`ScanContract`）、震動回饋與設定頁返回鍵處理。

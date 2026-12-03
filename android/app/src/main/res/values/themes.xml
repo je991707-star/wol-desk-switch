@@ -1,8 +1,8 @@
 <resources>
     <style name="Theme.WolPowerButton" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFF3F2EE</item>
-        <item name="android:statusBarColor">#FFF3F2EE</item>
-        <item name="android:navigationBarColor">#FFF3F2EE</item>
+        <item name="android:windowBackground">#FFEFEDE7</item>
+        <item name="android:statusBarColor">#FFEFEDE7</item>
+        <item name="android:navigationBarColor">#FFEFEDE7</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

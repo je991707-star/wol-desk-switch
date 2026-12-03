@@ -1,96 +1,116 @@
 (function () {
   var HOLD_MS = 2000;
-  var MAX_HISTORY = 60;
+  var ERROR_FADE_MS = 5000;
+  var BOOT_RECT_PERIMETER = 808;
 
   var currentState = null;
   var settingsWasOpen = false;
-  var lastStatus = null;
+  var expandedField = null;
 
   var powerTouchActive = false;
-  var miniHoldTimer = null;
-  var miniHoldStart = 0;
-  var miniTouchActive = false;
+  var holdTimer = null;
+  var holdStart = 0;
+  var activeHoldBtn = null;
+  var activeHoldFill = null;
+  var holdTouchActive = false;
 
-  // In-memory sparkline history (cleared whenever leaving ONLINE)
-  var cpuHistory = [];
-  var gpuHistory = [];
-  var lastMetricsState = null;
+  var lastErrorDisplayed = null;
+  var lastStateError = null;
+  var lastMetricsAuthError = false;
+  var errorFadeTimer = null;
 
-  // Cached disk DOM nodes to avoid rebuilding DOM on every tick
+  var lastCpuSegCount = -1;
+  var lastGpuSegCount = -1;
   var cachedDiskKey = "";
   var cachedDiskNodes = [];
+  var hasMetricsData = false;
+  var lastMetricsState = null;
 
-  // Main elements
+  // Views & header
   var mainView = document.getElementById("main-view");
   var settingsView = document.getElementById("settings-view");
   var hostTitle = document.getElementById("host-title");
-  var powerStage = document.getElementById("power-stage");
-  var monitorStage = document.getElementById("monitor-stage");
-  var bottomBar = document.getElementById("bottom-bar");
+  var hostIp = document.getElementById("host-ip");
 
+  var statusLedLand = document.getElementById("status-led-land");
+  var statusLineLand = document.getElementById("status-line-land");
+  var statusLed = document.getElementById("status-led");
+  var statusLine = document.getElementById("status-line");
+  var errorLine = document.getElementById("error-line");
+
+  // Power stage
+  var powerStage = document.getElementById("power-stage");
+  var bootBorder = document.getElementById("boot-border");
+  var bootBorderProgress = document.getElementById("boot-border-progress");
   var powerBtn = document.getElementById("power-btn");
   var powerLabel = document.getElementById("power-label");
-  var powerSub = document.getElementById("power-sub");
-  var ringSpin = document.getElementById("ring-spin");
-  var errorBanner = document.getElementById("error-banner");
-  var unconfiguredBox = document.getElementById("unconfigured-box");
-  var footerStatus = document.getElementById("footer-status");
+  var powerCaption = document.getElementById("power-caption");
 
-  var btnMiniShutdown = document.getElementById("btn-mini-shutdown");
-  var miniShutdownFill = document.getElementById("mini-shutdown-fill");
+  // Monitor stage
+  var monitorStage = document.getElementById("monitor-stage");
+  var blockCpu = document.getElementById("block-cpu");
+  var cpuVal = document.getElementById("cpu-val");
+  var cpuName = document.getElementById("cpu-name");
+  var cpuNameLand = document.getElementById("cpu-name-land");
+  var cpuSegs = document.getElementById("cpu-segs").getElementsByTagName("span");
 
-  // Monitor elements
-  var monitorAlert = document.getElementById("monitor-alert");
-  var cardCpu = document.getElementById("card-cpu");
-  var cpuNameEl = document.getElementById("cpu-name");
-  var cpuUsageEl = document.getElementById("cpu-usage");
-  var canvasCpu = document.getElementById("chart-cpu");
+  var blockGpu = document.getElementById("block-gpu");
+  var gpuVal = document.getElementById("gpu-val");
+  var gpuName = document.getElementById("gpu-name");
+  var gpuNameLand = document.getElementById("gpu-name-land");
+  var gpuSegs = document.getElementById("gpu-segs").getElementsByTagName("span");
 
-  var cardGpu = document.getElementById("card-gpu");
-  var gpuNameEl = document.getElementById("gpu-name");
-  var gpuTempEl = document.getElementById("gpu-temp");
-  var gpuUsageEl = document.getElementById("gpu-usage");
-  var gpuChartWrap = document.getElementById("gpu-chart-wrap");
-  var canvasGpu = document.getElementById("chart-gpu");
-  var gpuVramRow = document.getElementById("gpu-vram-row");
-  var gpuVramText = document.getElementById("gpu-vram-text");
-  var gpuVramFill = document.getElementById("gpu-vram-fill");
+  var rowMem = document.getElementById("row-mem");
+  var valMem = document.getElementById("val-mem");
+  var rowVram = document.getElementById("row-vram");
+  var valVram = document.getElementById("val-vram");
+  var rowDisks = document.getElementById("row-disks");
+  var disksList = document.getElementById("disks-list");
+  var rowNet = document.getElementById("row-net");
+  var valNet = document.getElementById("val-net");
+  var rowUptime = document.getElementById("row-uptime");
+  var valUptime = document.getElementById("val-uptime");
+  var metricsEmptyHint = document.getElementById("metrics-empty-hint");
 
-  var cardMem = document.getElementById("card-mem");
-  var memTextEl = document.getElementById("mem-text");
-  var memFillEl = document.getElementById("mem-fill");
+  var holdBtnPort = document.getElementById("hold-shutdown-port");
+  var holdFillPort = document.getElementById("hold-fill-port");
+  var holdLabelPort = document.getElementById("hold-label-port");
+  var holdBtnLand = document.getElementById("hold-shutdown-land");
+  var holdFillLand = document.getElementById("hold-fill-land");
+  var holdLabelLand = document.getElementById("hold-label-land");
 
-  var cardDisks = document.getElementById("card-disks");
-  var disksListEl = document.getElementById("disks-list");
-
-  var rowBottom = document.getElementById("row-bottom");
-  var cardNet = document.getElementById("card-net");
-  var netRxEl = document.getElementById("net-rx");
-  var netTxEl = document.getElementById("net-tx");
-
-  var cardUptime = document.getElementById("card-uptime");
-  var uptimeTextEl = document.getElementById("uptime-text");
-  var monitorIpEl = document.getElementById("monitor-ip");
+  // Bottom sheet confirmation
+  var sheetMask = document.getElementById("shutdown-sheet-mask");
 
   // Settings elements
-  var diagIp = document.getElementById("diag-ip");
-  var diagHealth = document.getElementById("diag-health");
+  var btnSave = document.getElementById("btn-save");
+  var dispName = document.getElementById("disp-name");
+  var dispMac = document.getElementById("disp-mac");
+  var dispFixedIp = document.getElementById("disp-fixed-ip");
+  var dispBroadcast = document.getElementById("disp-broadcast");
+  var dispApiKey = document.getElementById("disp-apikey");
+  var dispTimeout = document.getElementById("disp-timeout");
+
   var inputName = document.getElementById("input-name");
   var inputMac = document.getElementById("input-mac");
-  var inputApiKey = document.getElementById("input-apikey");
   var inputFixedIp = document.getElementById("input-fixed-ip");
   var inputBroadcast = document.getElementById("input-broadcast");
+  var inputApiKey = document.getElementById("input-apikey");
   var inputTimeout = document.getElementById("input-timeout");
 
-  var hintMac = document.getElementById("hint-mac");
-  var hintApiKey = document.getElementById("hint-apikey");
-  var hintFixedIp = document.getElementById("hint-fixed-ip");
+  var errMac = document.getElementById("err-mac");
+  var errFixedIp = document.getElementById("err-fixed-ip");
+  var errBroadcast = document.getElementById("err-broadcast");
   var hintBroadcast = document.getElementById("hint-broadcast");
-  var hintTimeout = document.getElementById("hint-timeout");
-  var btnSave = document.getElementById("btn-save");
+  var hintApiKey = document.getElementById("hint-apikey");
+  var errTimeout = document.getElementById("err-timeout");
+  var qrFeedback = document.getElementById("qr-feedback");
 
-  var confirmModal = document.getElementById("confirm-modal");
-  var modalMessage = document.getElementById("modal-message");
+  var diagIp = document.getElementById("diag-ip");
+  var diagPing = document.getElementById("diag-ping");
+  var diagHealth = document.getElementById("diag-health");
+
+  var cfgItems = document.querySelectorAll(".cfg-item");
 
   function bridge() {
     return window.AndroidBridge || null;
@@ -113,8 +133,15 @@
     return v;
   }
 
-  function formatPercent(v) {
-    return clamp(v, 0, 100).toFixed(1) + "%";
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function formatMmSs(totalSec) {
+    var s = Math.max(0, Math.floor(totalSec));
+    var mm = Math.floor(s / 60);
+    var ss = s % 60;
+    return pad2(mm) + ":" + pad2(ss);
   }
 
   function formatMbToGb(mb) {
@@ -123,9 +150,9 @@
 
   function formatRate(kbps) {
     if (kbps >= 1024) {
-      return (kbps / 1024).toFixed(2) + " MB/s";
+      return (kbps / 1024).toFixed(1) + " MB/s";
     }
-    return kbps.toFixed(1) + " KB/s";
+    return Math.round(kbps) + " KB/s";
   }
 
   function formatUptime(totalSec) {
@@ -175,23 +202,75 @@
     return true;
   }
 
-  function openConfirmModal() {
-    var name = currentState ? currentState.hostName : "主機";
-    modalMessage.textContent = "確定要關閉「" + name + "」嗎？主機將在 10 秒後關機。";
-    confirmModal.classList.remove("hidden");
+  function formatErrorText(raw) {
+    if (!raw) return "";
+    if (raw === "開機失敗") return "開機失敗　再按一次";
+    return raw;
   }
 
-  function closeConfirmModal() {
-    confirmModal.classList.add("hidden");
+  function showTransientError(msg) {
+    var text = formatErrorText(msg);
+    if (!text) {
+      return;
+    }
+    if (text === lastErrorDisplayed && errorLine.className.indexOf("visible") >= 0) {
+      return;
+    }
+    lastErrorDisplayed = text;
+    errorLine.textContent = text;
+    errorLine.className = "error-line visible";
+    if (errorFadeTimer !== null) {
+      clearTimeout(errorFadeTimer);
+    }
+    errorFadeTimer = setTimeout(function () {
+      errorLine.className = "error-line";
+      errorFadeTimer = null;
+    }, ERROR_FADE_MS);
   }
 
-  // Big power button (OFF state only)
-  function handlePowerTapStart() {
+  function clearErrorLine() {
+    if (errorFadeTimer !== null) {
+      clearTimeout(errorFadeTimer);
+      errorFadeTimer = null;
+    }
+    lastErrorDisplayed = null;
+    errorLine.className = "error-line";
+    errorLine.textContent = "";
+  }
+
+  function updateSegments(segNodes, pct, prevCount) {
+    var active = Math.round(clamp(pct, 0, 100) / 5);
+    if (active === prevCount) {
+      return prevCount;
+    }
+    for (var i = 0; i < segNodes.length; i++) {
+      segNodes[i].className = i < active ? "seg on" : "seg";
+    }
+    return active;
+  }
+
+  function setStatusLed(ledClass, text) {
+    statusLed.className = "status-led " + ledClass;
+    statusLine.textContent = text;
+    statusLedLand.className = "status-led " + ledClass;
+    statusLineLand.textContent = text;
+  }
+
+  function openShutdownSheet() {
+    sheetMask.classList.remove("hidden");
+  }
+
+  function closeShutdownSheet() {
+    sheetMask.classList.add("hidden");
+  }
+
+  // ==================== OFF 開機按鈕 ====================
+  function onPowerTouchStart() {
     if (!currentState || currentState.status !== "OFF") return;
     powerBtn.classList.add("pressed");
   }
 
-  function handlePowerTapEnd(cancelled) {
+  function onPowerTouchEnd(cancelled) {
     powerBtn.classList.remove("pressed");
     if (cancelled || !currentState || currentState.status !== "OFF") return;
     vibrate(60);
@@ -204,202 +283,131 @@
   powerBtn.addEventListener("touchstart", function (e) {
     e.preventDefault();
     powerTouchActive = true;
-    handlePowerTapStart();
+    onPowerTouchStart();
   }, false);
 
   powerBtn.addEventListener("touchend", function (e) {
     e.preventDefault();
-    handlePowerTapEnd(false);
+    onPowerTouchEnd(false);
     setTimeout(function () { powerTouchActive = false; }, 250);
   }, false);
 
   powerBtn.addEventListener("touchcancel", function () {
-    handlePowerTapEnd(true);
+    onPowerTouchEnd(true);
     powerTouchActive = false;
   }, false);
 
   powerBtn.addEventListener("mousedown", function () {
     if (powerTouchActive) return;
-    handlePowerTapStart();
+    onPowerTouchStart();
   }, false);
 
   powerBtn.addEventListener("mouseup", function () {
     if (powerTouchActive) return;
-    handlePowerTapEnd(false);
+    onPowerTouchEnd(false);
   }, false);
 
   powerBtn.addEventListener("mouseleave", function () {
     if (powerTouchActive) return;
-    handlePowerTapEnd(true);
+    onPowerTouchEnd(true);
   }, false);
 
-  // Compact 2-second hold shutdown button (ONLINE state)
-  function cancelMiniHold() {
-    if (miniHoldTimer !== null) {
-      clearInterval(miniHoldTimer);
-      miniHoldTimer = null;
+  // ==================== ONLINE 長按 2 秒關機 ====================
+  function cancelHoldShutdown() {
+    if (holdTimer !== null) {
+      clearInterval(holdTimer);
+      holdTimer = null;
     }
-    miniShutdownFill.style.width = "0%";
+    if (activeHoldFill) {
+      activeHoldFill.style.width = "0%";
+    }
+    if (activeHoldBtn) {
+      activeHoldBtn.classList.remove("holding");
+    }
+    activeHoldBtn = null;
+    activeHoldFill = null;
   }
 
-  function startMiniHold() {
-    if (!currentState || currentState.status !== "ONLINE") return;
-    cancelMiniHold();
-    miniHoldStart = Date.now();
-    miniHoldTimer = setInterval(function () {
-      var elapsed = Date.now() - miniHoldStart;
+  function startHoldShutdown(btn, fill) {
+    if (!currentState || currentState.status !== "ONLINE" || btn.disabled) return;
+    cancelHoldShutdown();
+    activeHoldBtn = btn;
+    activeHoldFill = fill;
+    holdStart = Date.now();
+    btn.classList.add("holding");
+
+    holdTimer = setInterval(function () {
+      var elapsed = Date.now() - holdStart;
       var pct = clamp(elapsed / HOLD_MS * 100, 0, 100);
-      miniShutdownFill.style.width = pct.toFixed(1) + "%";
+      fill.style.width = pct.toFixed(1) + "%";
       if (elapsed >= HOLD_MS) {
-        cancelMiniHold();
+        cancelHoldShutdown();
         vibrate(65);
-        openConfirmModal();
+        openShutdownSheet();
       }
     }, 25);
   }
 
-  btnMiniShutdown.addEventListener("touchstart", function (e) {
-    e.preventDefault();
-    miniTouchActive = true;
-    startMiniHold();
-  }, false);
+  function bindHoldButton(btn, fill) {
+    btn.addEventListener("touchstart", function (e) {
+      e.preventDefault();
+      holdTouchActive = true;
+      startHoldShutdown(btn, fill);
+    }, false);
 
-  btnMiniShutdown.addEventListener("touchend", function (e) {
-    e.preventDefault();
-    cancelMiniHold();
-    setTimeout(function () { miniTouchActive = false; }, 250);
-  }, false);
+    btn.addEventListener("touchend", function (e) {
+      e.preventDefault();
+      cancelHoldShutdown();
+      setTimeout(function () { holdTouchActive = false; }, 250);
+    }, false);
 
-  btnMiniShutdown.addEventListener("touchcancel", function () {
-    cancelMiniHold();
-    miniTouchActive = false;
-  }, false);
+    btn.addEventListener("touchcancel", function () {
+      cancelHoldShutdown();
+      holdTouchActive = false;
+    }, false);
 
-  btnMiniShutdown.addEventListener("mousedown", function () {
-    if (miniTouchActive) return;
-    startMiniHold();
-  }, false);
+    btn.addEventListener("mousedown", function () {
+      if (holdTouchActive) return;
+      startHoldShutdown(btn, fill);
+    }, false);
 
-  btnMiniShutdown.addEventListener("mouseup", function () {
-    if (miniTouchActive) return;
-    cancelMiniHold();
-  }, false);
+    btn.addEventListener("mouseup", function () {
+      if (holdTouchActive) return;
+      cancelHoldShutdown();
+    }, false);
 
-  btnMiniShutdown.addEventListener("mouseleave", function () {
-    if (miniTouchActive) return;
-    cancelMiniHold();
-  }, false);
-
-  // Native Canvas 2D sparkline chart
-  function drawSparkline(canvas, history, strokeColor, fillColor) {
-    var rectW = canvas.clientWidth;
-    var rectH = canvas.clientHeight;
-    if (rectW <= 0 || rectH <= 0) return;
-
-    var dpr = window.devicePixelRatio || 1;
-    var targetW = Math.round(rectW * dpr);
-    var targetH = Math.round(rectH * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    var ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, rectW, rectH);
-
-    // Subtle 50% horizontal guide line
-    ctx.strokeStyle = "#e6e4dc";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    var midY = Math.round(rectH * 0.5) + 0.5;
-    ctx.moveTo(0, midY);
-    ctx.lineTo(rectW, midY);
-    ctx.stroke();
-
-    if (history.length === 0) {
-      ctx.restore();
-      return;
-    }
-
-    var padTop = 4;
-    var padBottom = 3;
-    var plotH = Math.max(4, rectH - padTop - padBottom);
-    var stepX = rectW / (MAX_HISTORY - 1);
-    var startIndex = MAX_HISTORY - history.length;
-
-    // Area fill
-    ctx.beginPath();
-    for (var i = 0; i < history.length; i++) {
-      var x = (startIndex + i) * stepX;
-      var val = clamp(history[i], 0, 100);
-      var y = padTop + plotH * (1 - val / 100);
-      if (i === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        ctx.lineTo(x, y);
-      }
-    }
-    var lastX = (startIndex + history.length - 1) * stepX;
-    var firstX = startIndex * stepX;
-    ctx.lineTo(lastX, rectH);
-    ctx.lineTo(firstX, rectH);
-    ctx.closePath();
-    ctx.fillStyle = fillColor;
-    ctx.fill();
-
-    // Line stroke
-    ctx.beginPath();
-    for (var j = 0; j < history.length; j++) {
-      var lx = (startIndex + j) * stepX;
-      var lv = clamp(history[j], 0, 100);
-      var ly = padTop + plotH * (1 - lv / 100);
-      if (j === 0) {
-        ctx.moveTo(lx, ly);
-      } else {
-        ctx.lineTo(lx, ly);
-      }
-    }
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 1.8;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-
-    ctx.restore();
+    btn.addEventListener("mouseleave", function () {
+      if (holdTouchActive) return;
+      cancelHoldShutdown();
+    }, false);
   }
 
-  function redrawCharts() {
-    drawSparkline(canvasCpu, cpuHistory, "#2563a6", "rgba(37, 99, 166, 0.12)");
-    drawSparkline(canvasGpu, gpuHistory, "#267347", "rgba(38, 115, 71, 0.12)");
-  }
+  bindHoldButton(holdBtnPort, holdFillPort);
+  bindHoldButton(holdBtnLand, holdFillLand);
 
-  window.addEventListener("resize", function () {
-    if (currentState && currentState.status === "ONLINE" && !currentState.isSettingsOpen) {
-      redrawCharts();
+  document.getElementById("btn-sheet-cancel").addEventListener("click", function () {
+    closeShutdownSheet();
+  });
+
+  document.getElementById("btn-sheet-confirm").addEventListener("click", function () {
+    closeShutdownSheet();
+    var b = bridge();
+    if (b && b.onConfirmShutdown) {
+      b.onConfirmShutdown();
     }
   });
 
-  function pushHistory(arr, value) {
-    arr.push(clamp(value, 0, 100));
-    if (arr.length > MAX_HISTORY) {
-      arr.shift();
+  sheetMask.addEventListener("click", function (e) {
+    if (e.target === sheetMask) {
+      closeShutdownSheet();
     }
-  }
+  });
 
-  function clearMetricsHistory() {
-    cpuHistory = [];
-    gpuHistory = [];
-    lastMetricsState = null;
-    redrawCharts();
-  }
-
+  // ==================== 磁碟剩餘增量 DOM 更新（單位 GiB，Agent 以 1024 為底） ====================
   function updateDisksDom(disks) {
     if (!disks || !disks.length) {
-      cardDisks.classList.add("hidden");
-      return;
+      rowDisks.classList.add("hidden");
+      return false;
     }
 
     var valid = [];
@@ -411,11 +419,11 @@
     }
 
     if (valid.length === 0) {
-      cardDisks.classList.add("hidden");
-      return;
+      rowDisks.classList.add("hidden");
+      return false;
     }
 
-    cardDisks.classList.remove("hidden");
+    rowDisks.classList.remove("hidden");
 
     var keyParts = [];
     for (var k = 0; k < valid.length; k++) {
@@ -426,33 +434,33 @@
     if (newKey !== cachedDiskKey) {
       cachedDiskKey = newKey;
       cachedDiskNodes = [];
-      disksListEl.innerHTML = "";
+      disksList.innerHTML = "";
       for (var c = 0; c < valid.length; c++) {
         var item = document.createElement("div");
         item.className = "disk-item";
 
         var meta = document.createElement("div");
-        meta.className = "bar-meta";
+        meta.className = "disk-meta";
 
         var nameSpan = document.createElement("span");
-        nameSpan.className = "bar-name mono";
+        nameSpan.className = "disk-name";
 
         var valSpan = document.createElement("span");
-        valSpan.className = "bar-val mono";
+        valSpan.className = "disk-val tabular";
 
         meta.appendChild(nameSpan);
         meta.appendChild(valSpan);
 
         var track = document.createElement("div");
-        track.className = "bar-track";
+        track.className = "disk-track";
 
         var fill = document.createElement("div");
-        fill.className = "bar-fill fill-slate";
+        fill.className = "disk-fill";
         track.appendChild(fill);
 
         item.appendChild(meta);
         item.appendChild(track);
-        disksListEl.appendChild(item);
+        disksList.appendChild(item);
 
         cachedDiskNodes.push({
           nameEl: nameSpan,
@@ -465,158 +473,307 @@
     for (var u = 0; u < valid.length; u++) {
       var disk = valid[u];
       var node = cachedDiskNodes[u];
-      var pct = clamp(disk.usedGB / disk.totalGB * 100, 0, 100);
+      var freeGiB = Math.max(0, disk.totalGB - disk.usedGB);
+      var freePct = clamp(freeGiB / disk.totalGB * 100, 0, 100);
       node.nameEl.textContent = disk.name;
-      node.valEl.textContent = disk.usedGB.toFixed(1) + " / " + disk.totalGB.toFixed(1) + " GB (" + Math.round(pct) + "%)";
-      node.fillEl.style.width = pct.toFixed(1) + "%";
+      node.valEl.textContent = freeGiB.toFixed(1) + " / " + disk.totalGB.toFixed(1) + " GiB";
+      node.fillEl.style.width = freePct.toFixed(1) + "%";
+    }
+
+    return true;
+  }
+
+  function refreshLastVisibleSpecRow() {
+    var rows = [rowMem, rowVram, rowDisks, rowNet, rowUptime];
+    var last = null;
+    for (var i = 0; i < rows.length; i++) {
+      rows[i].classList.remove("last-visible");
+      if (!rows[i].classList.contains("hidden")) {
+        last = rows[i];
+      }
+    }
+    if (last) {
+      last.classList.add("last-visible");
     }
   }
 
-  function updateMonitorAlert() {
-    var stateErr = currentState && currentState.errorMessage ? currentState.errorMessage : null;
-    if (stateErr) {
-      monitorAlert.textContent = stateErr;
-      monitorAlert.className = "monitor-alert alert-error";
-      return;
-    }
-
-    if (lastMetricsState && lastMetricsState.state === "unauthorized") {
-      monitorAlert.textContent = lastMetricsState.message || "API Key 錯誤";
-      monitorAlert.className = "monitor-alert alert-error";
-      return;
-    }
-
-    if (lastMetricsState && lastMetricsState.state === "unavailable") {
-      monitorAlert.textContent = lastMetricsState.message || "暫無資料";
-      monitorAlert.className = "monitor-alert";
-      return;
-    }
-
-    monitorAlert.className = "monitor-alert hidden";
+  function hideAllSpecRows() {
+    rowMem.classList.add("hidden");
+    rowVram.classList.add("hidden");
+    rowDisks.classList.add("hidden");
+    rowNet.classList.add("hidden");
+    rowUptime.classList.add("hidden");
   }
 
   function renderMetrics(payload) {
     lastMetricsState = payload;
-    updateMonitorAlert();
 
-    if (!payload || payload.state !== "ok" || !payload.data) {
+    if (!payload || payload.state === "idle") {
+      hasMetricsData = false;
+      lastMetricsAuthError = false;
+      metricsEmptyHint.classList.add("hidden");
       return;
     }
 
+    if (payload.state === "unauthorized") {
+      if (!lastMetricsAuthError) {
+        lastMetricsAuthError = true;
+        showTransientError(payload.message || "API Key 錯誤");
+      }
+      if (!hasMetricsData) {
+        hideAllSpecRows();
+        metricsEmptyHint.textContent = payload.message || "API Key 錯誤";
+        metricsEmptyHint.classList.remove("hidden");
+      }
+      return;
+    }
+
+    lastMetricsAuthError = false;
+
+    if (payload.state === "unavailable") {
+      if (!hasMetricsData) {
+        hideAllSpecRows();
+      }
+      metricsEmptyHint.textContent = payload.message || "暫無資料";
+      metricsEmptyHint.classList.remove("hidden");
+      return;
+    }
+
+    if (payload.state !== "ok" || !payload.data) {
+      return;
+    }
+
+    hasMetricsData = true;
+    metricsEmptyHint.classList.add("hidden");
     var d = payload.data;
 
-    // CPU
-    var hasCpu = d.cpu && (isFiniteNum(d.cpu.usage) || d.cpu.name);
-    if (hasCpu) {
-      cardCpu.classList.remove("hidden");
-      cpuNameEl.textContent = d.cpu.name || "";
+    // CPU（忽略任何溫度）
+    if (d.cpu && (isFiniteNum(d.cpu.usage) || d.cpu.name)) {
+      blockCpu.classList.remove("hidden");
+      var cname = d.cpu.name || "";
+      cpuName.textContent = cname;
+      cpuNameLand.textContent = cname;
       if (isFiniteNum(d.cpu.usage)) {
-        cpuUsageEl.textContent = formatPercent(d.cpu.usage);
-        pushHistory(cpuHistory, d.cpu.usage);
+        cpuVal.textContent = String(Math.round(clamp(d.cpu.usage, 0, 100)));
+        lastCpuSegCount = updateSegments(cpuSegs, d.cpu.usage, lastCpuSegCount);
       } else {
-        cpuUsageEl.textContent = "--";
+        cpuVal.textContent = "--";
+        lastCpuSegCount = updateSegments(cpuSegs, 0, lastCpuSegCount);
       }
     } else {
-      cardCpu.classList.add("hidden");
+      blockCpu.classList.add("hidden");
     }
 
-    // GPU
+    // GPU（嚴格忽略 tempC，不顯示溫度）
     var g = d.gpu;
-    var hasGpuUsage = g && isFiniteNum(g.usage);
-    var hasGpuVram = g && isFiniteNum(g.vramUsedMB) && isFiniteNum(g.vramTotalMB) && g.vramTotalMB > 0;
-    var hasGpuTemp = g && isFiniteNum(g.tempC);
-    var hasGpu = g && (g.name || hasGpuUsage || hasGpuVram || hasGpuTemp);
-
-    if (hasGpu) {
-      cardGpu.classList.remove("hidden");
-      gpuNameEl.textContent = g.name || "";
-
-      if (hasGpuTemp) {
-        gpuTempEl.textContent = Math.round(g.tempC) + "°C";
-        gpuTempEl.classList.remove("hidden");
+    if (g && (isFiniteNum(g.usage) || g.name)) {
+      blockGpu.classList.remove("hidden");
+      var gname = g.name || "";
+      gpuName.textContent = gname;
+      gpuNameLand.textContent = gname;
+      if (isFiniteNum(g.usage)) {
+        gpuVal.textContent = String(Math.round(clamp(g.usage, 0, 100)));
+        lastGpuSegCount = updateSegments(gpuSegs, g.usage, lastGpuSegCount);
       } else {
-        gpuTempEl.classList.add("hidden");
-      }
-
-      if (hasGpuUsage) {
-        gpuUsageEl.textContent = formatPercent(g.usage);
-        gpuChartWrap.classList.remove("hidden");
-        pushHistory(gpuHistory, g.usage);
-      } else {
-        gpuUsageEl.textContent = "";
-        gpuChartWrap.classList.add("hidden");
-      }
-
-      if (hasGpuVram) {
-        var vramPct = clamp(g.vramUsedMB / g.vramTotalMB * 100, 0, 100);
-        gpuVramRow.classList.remove("hidden");
-        gpuVramText.textContent = formatMbToGb(g.vramUsedMB) + " / " + formatMbToGb(g.vramTotalMB) + " GB (" + Math.round(vramPct) + "%)";
-        gpuVramFill.style.width = vramPct.toFixed(1) + "%";
-      } else {
-        gpuVramRow.classList.add("hidden");
+        gpuVal.textContent = "--";
+        lastGpuSegCount = updateSegments(gpuSegs, 0, lastGpuSegCount);
       }
     } else {
-      cardGpu.classList.add("hidden");
+      blockGpu.classList.add("hidden");
     }
 
-    // Memory
+    // 記憶體
     if (d.mem && isFiniteNum(d.mem.usedMB) && isFiniteNum(d.mem.totalMB) && d.mem.totalMB > 0) {
-      var memPct = clamp(d.mem.usedMB / d.mem.totalMB * 100, 0, 100);
-      cardMem.classList.remove("hidden");
-      memTextEl.textContent = formatMbToGb(d.mem.usedMB) + " / " + formatMbToGb(d.mem.totalMB) + " GB (" + Math.round(memPct) + "%)";
-      memFillEl.style.width = memPct.toFixed(1) + "%";
+      rowMem.classList.remove("hidden");
+      valMem.textContent = formatMbToGb(d.mem.usedMB) + " / " + formatMbToGb(d.mem.totalMB) + " GiB";
     } else {
-      cardMem.classList.add("hidden");
+      rowMem.classList.add("hidden");
     }
 
-    // Disks
+    // 顯示記憶體
+    if (g && isFiniteNum(g.vramUsedMB) && isFiniteNum(g.vramTotalMB) && g.vramTotalMB > 0) {
+      rowVram.classList.remove("hidden");
+      valVram.textContent = formatMbToGb(g.vramUsedMB) + " / " + formatMbToGb(g.vramTotalMB) + " GiB";
+    } else {
+      rowVram.classList.add("hidden");
+    }
+
+    // 磁碟剩餘
     updateDisksDom(d.disks);
 
-    // Network
-    var hasNet = d.net && isFiniteNum(d.net.rxKBps) && isFiniteNum(d.net.txKBps);
-    if (hasNet) {
-      cardNet.classList.remove("hidden");
-      netRxEl.textContent = formatRate(Math.max(0, d.net.rxKBps));
-      netTxEl.textContent = formatRate(Math.max(0, d.net.txKBps));
+    // 下載 / 上傳
+    if (d.net && isFiniteNum(d.net.rxKBps) && isFiniteNum(d.net.txKBps)) {
+      rowNet.classList.remove("hidden");
+      valNet.textContent = formatRate(Math.max(0, d.net.rxKBps)) + " / " + formatRate(Math.max(0, d.net.txKBps));
     } else {
-      cardNet.classList.add("hidden");
+      rowNet.classList.add("hidden");
     }
 
-    // Uptime
-    var hasUptime = isFiniteNum(d.uptimeSec);
-    if (hasUptime) {
-      cardUptime.classList.remove("hidden");
-      uptimeTextEl.textContent = formatUptime(d.uptimeSec);
+    // 開機時間
+    if (isFiniteNum(d.uptimeSec)) {
+      rowUptime.classList.remove("hidden");
+      valUptime.textContent = formatUptime(d.uptimeSec);
     } else {
-      cardUptime.classList.add("hidden");
+      rowUptime.classList.add("hidden");
     }
 
-    if (!hasNet && !hasUptime) {
-      rowBottom.classList.add("hidden");
-    } else {
-      rowBottom.classList.remove("hidden");
-    }
-
-    redrawCharts();
+    refreshLastVisibleSpecRow();
   }
 
-  // Settings navigation
+  // ==================== 設定頁（點擊展開列編輯） ====================
+  function setExpandedField(fieldName) {
+    expandedField = fieldName;
+    for (var i = 0; i < cfgItems.length; i++) {
+      var item = cfgItems[i];
+      var f = item.getAttribute("data-field");
+      var editor = item.querySelector(".cfg-editor");
+      if (f === fieldName) {
+        editor.classList.remove("hidden");
+        var inp = editor.querySelector("input");
+        if (inp) {
+          setTimeout((function (el) {
+            return function () { el.focus(); };
+          })(inp), 30);
+        }
+      } else {
+        editor.classList.add("hidden");
+      }
+    }
+    syncSettingDisplays();
+  }
+
+  for (var idx = 0; idx < cfgItems.length; idx++) {
+    (function (item) {
+      var summary = item.querySelector(".cfg-summary");
+      var fieldName = item.getAttribute("data-field");
+      summary.addEventListener("click", function () {
+        if (expandedField === fieldName) {
+          setExpandedField(null);
+        } else {
+          setExpandedField(fieldName);
+        }
+      });
+    })(cfgItems[idx]);
+  }
+
+  function syncSettingDisplays() {
+    var nameVal = inputName.value.trim();
+    dispName.textContent = nameVal || "主力機";
+    dispName.className = nameVal ? "cfg-value" : "cfg-value is-empty";
+
+    var macRaw = inputMac.value.trim();
+    if (!macRaw) {
+      dispMac.textContent = "未設定";
+      dispMac.className = "cfg-value tabular is-empty";
+    } else {
+      dispMac.textContent = normalizeMac(macRaw) || macRaw;
+      dispMac.className = "cfg-value tabular";
+    }
+
+    var fixedVal = inputFixedIp.value.trim();
+    dispFixedIp.textContent = fixedVal || "未設定";
+    dispFixedIp.className = fixedVal ? "cfg-value tabular" : "cfg-value tabular is-empty";
+
+    var bcVal = inputBroadcast.value.trim();
+    var detected = currentState && currentState.detectedBroadcast ? currentState.detectedBroadcast : "";
+    if (bcVal) {
+      dispBroadcast.textContent = bcVal;
+      dispBroadcast.className = "cfg-value tabular";
+    } else if (detected) {
+      dispBroadcast.textContent = detected;
+      dispBroadcast.className = "cfg-value tabular is-empty";
+    } else {
+      dispBroadcast.textContent = "自動推算";
+      dispBroadcast.className = "cfg-value tabular is-empty";
+    }
+    hintBroadcast.textContent = detected ? ("目前自動推算：" + detected) : "留空將由 Wi-Fi DHCP 自動推算";
+
+    var keyVal = inputApiKey.value.trim();
+    if (!keyVal) {
+      dispApiKey.textContent = "未設定";
+      dispApiKey.className = "cfg-value tabular is-empty";
+    } else {
+      dispApiKey.textContent = "••••••••••••";
+      dispApiKey.className = "cfg-value tabular";
+    }
+
+    var tVal = inputTimeout.value.trim();
+    dispTimeout.textContent = (tVal || "120") + " 秒";
+    dispTimeout.className = "cfg-value tabular";
+  }
+
+  function validateSettingsForm() {
+    syncSettingDisplays();
+
+    var macRaw = inputMac.value.trim();
+    var macOk = isValidMac(macRaw);
+    if (!macRaw) {
+      errMac.textContent = "請輸入 MAC 位址（例如 AA:BB:CC:DD:EE:FF）";
+      errMac.classList.remove("hidden");
+    } else if (!macOk) {
+      errMac.textContent = "MAC 格式錯誤，需為 6 組 16 進位並以 : 或 - 分隔";
+      errMac.classList.remove("hidden");
+    } else {
+      errMac.classList.add("hidden");
+    }
+
+    var fixedRaw = inputFixedIp.value.trim();
+    var fixedOk = fixedRaw === "" || isValidIpv4(fixedRaw);
+    if (!fixedOk) {
+      errFixedIp.textContent = "請輸入有效的 IPv4 位址，或留空改由 ARP 解析";
+      errFixedIp.classList.remove("hidden");
+    } else {
+      errFixedIp.classList.add("hidden");
+    }
+
+    var bcRaw = inputBroadcast.value.trim();
+    var bcOk = bcRaw === "" || isValidIpv4(bcRaw);
+    if (!bcOk) {
+      errBroadcast.textContent = "請輸入有效的 IPv4 廣播位址，或留空自動推算";
+      errBroadcast.classList.remove("hidden");
+    } else {
+      errBroadcast.classList.add("hidden");
+    }
+
+    var timeoutNum = parseInt(inputTimeout.value.trim(), 10);
+    var timeoutOk = !isNaN(timeoutNum) && timeoutNum >= 10 && timeoutNum <= 600;
+    if (!timeoutOk) {
+      errTimeout.textContent = "請輸入 10 到 600 之間的秒數";
+      errTimeout.classList.remove("hidden");
+    } else {
+      errTimeout.classList.add("hidden");
+    }
+
+    btnSave.disabled = !(macOk && fixedOk && bcOk && timeoutOk);
+  }
+
+  inputName.addEventListener("input", validateSettingsForm);
+  inputMac.addEventListener("input", validateSettingsForm);
+  inputFixedIp.addEventListener("input", validateSettingsForm);
+  inputBroadcast.addEventListener("input", validateSettingsForm);
+  inputApiKey.addEventListener("input", validateSettingsForm);
+  inputTimeout.addEventListener("input", validateSettingsForm);
+
+  function populateSettingsForm(state) {
+    inputName.value = state.hostName || "";
+    inputMac.value = state.mac || "";
+    inputFixedIp.value = state.fixedIp || "";
+    inputBroadcast.value = state.broadcastOverride || "";
+    inputApiKey.value = state.apiKey || "";
+    inputTimeout.value = String(state.bootTimeoutSec || 120);
+    qrFeedback.className = "qr-feedback hidden";
+    qrFeedback.textContent = "";
+    hintApiKey.classList.add("hidden");
+    setExpandedField(null);
+    validateSettingsForm();
+  }
+
   document.getElementById("btn-open-settings").addEventListener("click", function () {
     var b = bridge();
     if (b && b.onOpenSettings) b.onOpenSettings();
   });
 
-  document.getElementById("btn-go-settings").addEventListener("click", function () {
-    var b = bridge();
-    if (b && b.onOpenSettings) b.onOpenSettings();
-  });
-
   document.getElementById("btn-back").addEventListener("click", function () {
-    var b = bridge();
-    if (b && b.onCloseSettings) b.onCloseSettings();
-  });
-
-  document.getElementById("btn-cancel").addEventListener("click", function () {
     var b = bridge();
     if (b && b.onCloseSettings) b.onCloseSettings();
   });
@@ -631,82 +788,8 @@
     if (b && b.onScanQrCode) b.onScanQrCode();
   });
 
-  document.getElementById("btn-modal-cancel").addEventListener("click", function () {
-    closeConfirmModal();
-  });
-
-  document.getElementById("btn-modal-confirm").addEventListener("click", function () {
-    closeConfirmModal();
-    var b = bridge();
-    if (b && b.onConfirmShutdown) b.onConfirmShutdown();
-  });
-
-  function validateForm() {
-    var macRaw = inputMac.value.trim();
-    var macOk = isValidMac(macRaw);
-    if (!macRaw) {
-      inputMac.classList.remove("invalid");
-      hintMac.textContent = "請輸入 MAC 位址（例如 AA:BB:CC:DD:EE:FF）";
-      hintMac.className = "field-hint";
-    } else if (!macOk) {
-      inputMac.classList.add("invalid");
-      hintMac.textContent = "MAC 格式錯誤，需為 6 組 16 進位並以 : 或 - 分隔";
-      hintMac.className = "field-hint error";
-    } else {
-      inputMac.classList.remove("invalid");
-      hintMac.textContent = "正規化結果：" + normalizeMac(macRaw);
-      hintMac.className = "field-hint ok";
-    }
-
-    var fixedIpRaw = inputFixedIp.value.trim();
-    var fixedIpOk = fixedIpRaw === "" || isValidIpv4(fixedIpRaw);
-    if (!fixedIpOk) {
-      inputFixedIp.classList.add("invalid");
-      hintFixedIp.textContent = "請輸入有效的 IPv4 位址，或留空改由 ARP 解析";
-      hintFixedIp.className = "field-hint error";
-    } else {
-      inputFixedIp.classList.remove("invalid");
-      hintFixedIp.textContent = "填寫後直接連線此 IP，不做 ARP 掃描";
-      hintFixedIp.className = "field-hint";
-    }
-
-    var bcRaw = inputBroadcast.value.trim();
-    var bcOk = bcRaw === "" || isValidIpv4(bcRaw);
-    var autoBc = (currentState && currentState.detectedBroadcast)
-      ? currentState.detectedBroadcast
-      : "尚未偵測（預設 255.255.255.255）";
-    if (!bcOk) {
-      inputBroadcast.classList.add("invalid");
-      hintBroadcast.textContent = "請輸入有效的 IPv4 廣播位址，或留空自動推算";
-      hintBroadcast.className = "field-hint error";
-    } else {
-      inputBroadcast.classList.remove("invalid");
-      hintBroadcast.textContent = "目前自動推算：" + autoBc;
-      hintBroadcast.className = "field-hint";
-    }
-
-    var timeoutNum = parseInt(inputTimeout.value.trim(), 10);
-    var timeoutOk = !isNaN(timeoutNum) && timeoutNum >= 10 && timeoutNum <= 600;
-    if (!timeoutOk) {
-      inputTimeout.classList.add("invalid");
-      hintTimeout.textContent = "請輸入 10 到 600 之間的秒數";
-      hintTimeout.className = "field-hint error";
-    } else {
-      inputTimeout.classList.remove("invalid");
-      hintTimeout.textContent = "預設 120 秒";
-      hintTimeout.className = "field-hint";
-    }
-
-    btnSave.disabled = !(macOk && fixedIpOk && bcOk && timeoutOk);
-  }
-
-  inputMac.addEventListener("input", validateForm);
-  inputFixedIp.addEventListener("input", validateForm);
-  inputBroadcast.addEventListener("input", validateForm);
-  inputTimeout.addEventListener("input", validateForm);
-
   btnSave.addEventListener("click", function () {
-    validateForm();
+    validateSettingsForm();
     if (btnSave.disabled) return;
     var payload = {
       name: inputName.value.trim(),
@@ -722,37 +805,25 @@
     }
   });
 
-  function populateSettingsForm(state) {
-    inputName.value = state.hostName || "";
-    inputMac.value = state.mac || "";
-    inputApiKey.value = state.apiKey || "";
-    inputFixedIp.value = state.fixedIp || "";
-    inputBroadcast.value = state.broadcastOverride || "";
-    inputTimeout.value = String(state.bootTimeoutSec || 120);
-    hintApiKey.textContent = "送出請求時帶入 X-API-Key Header";
-    hintApiKey.className = "field-hint";
-    validateForm();
-  }
-
+  // ==================== Kotlin -> JS 主狀態渲染 ====================
   window.renderAppState = function (state) {
-    if (lastStatus === "ONLINE" && state.status !== "ONLINE") {
-      clearMetricsHistory();
-    }
-    lastStatus = state.status;
+    var prevStatus = currentState ? currentState.status : null;
     currentState = state;
 
-    diagIp.textContent = state.resolvedIpDisplay || "尚未解析";
+    // 連線診斷列即時更新
+    diagIp.textContent = state.resolvedIpDisplay || "—";
+    diagPing.textContent = state.lastPingText || "—";
     diagHealth.textContent = state.lastHealthResultText || "尚未探測";
 
     if (state.isSettingsOpen) {
       mainView.classList.add("hidden");
       settingsView.classList.remove("hidden");
-      closeConfirmModal();
-      cancelMiniHold();
+      closeShutdownSheet();
+      cancelHoldShutdown();
       if (!settingsWasOpen) {
         populateSettingsForm(state);
       } else {
-        validateForm();
+        validateSettingsForm();
       }
       settingsWasOpen = true;
       return;
@@ -762,59 +833,87 @@
     settingsView.classList.add("hidden");
     mainView.classList.remove("hidden");
 
-    hostTitle.textContent = state.hostName || "Windows 主機";
+    hostTitle.textContent = state.hostName || "主力機";
+    hostIp.textContent = state.resolvedIp || "—";
 
-    if (state.status === "ONLINE") {
+    if (state.errorMessage) {
+      if (state.errorMessage !== lastStateError) {
+        lastStateError = state.errorMessage;
+        showTransientError(state.errorMessage);
+      }
+    } else {
+      lastStateError = null;
+      if (prevStatus !== state.status && (state.status === "BOOTING" || state.status === "ONLINE")) {
+        clearErrorLine();
+      }
+    }
+
+    var st = state.status;
+    if (st === "ONLINE" || st === "SHUTTING_DOWN") {
       powerStage.classList.add("hidden");
-      bottomBar.classList.add("hidden");
       monitorStage.classList.remove("hidden");
-      btnMiniShutdown.classList.remove("hidden");
-      monitorIpEl.textContent = state.resolvedIp || "";
-      updateMonitorAlert();
-      redrawCharts();
+
+      if (st === "SHUTTING_DOWN") {
+        closeShutdownSheet();
+        cancelHoldShutdown();
+        monitorStage.classList.add("is-shutting-down");
+        holdBtnPort.disabled = true;
+        holdBtnLand.disabled = true;
+        holdLabelPort.textContent = "關機中…";
+        holdLabelLand.textContent = "關機中…";
+        setStatusLed("led-offline led-blink", "狀態　關機中");
+      } else {
+        monitorStage.classList.remove("is-shutting-down");
+        holdBtnPort.disabled = false;
+        holdBtnLand.disabled = false;
+        holdLabelPort.textContent = "長按關機";
+        holdLabelLand.textContent = "長按關機";
+        setStatusLed("led-online", "狀態　已開機");
+      }
       return;
     }
 
-    // Non-ONLINE states: show centered single big power button
-    closeConfirmModal();
-    cancelMiniHold();
+    // OFF / BOOTING / WAITING_LOGIN
+    closeShutdownSheet();
+    cancelHoldShutdown();
     monitorStage.classList.add("hidden");
-    btnMiniShutdown.classList.add("hidden");
     powerStage.classList.remove("hidden");
-    bottomBar.classList.remove("hidden");
 
-    powerBtn.className = "power-btn";
-    ringSpin.className = "ring-spin";
-
-    if (state.status === "OFF") {
-      powerBtn.classList.add(state.isHostConfigured ? "state-off" : "state-unconfigured");
+    if (st === "OFF") {
+      bootBorder.classList.add("hidden");
+      powerBtn.disabled = false;
+      powerBtn.className = "power-btn state-off";
       powerLabel.textContent = "開機";
-      powerSub.textContent = "";
-    } else if (state.status === "BOOTING") {
-      powerBtn.classList.add("state-booting");
-      ringSpin.classList.add("active-booting");
-      powerLabel.textContent = "開機中…";
-      powerSub.textContent = state.transitionElapsedSec + " 秒";
-    } else if (state.status === "SHUTTING_DOWN") {
-      powerBtn.classList.add("state-shutting-down");
-      ringSpin.classList.add("active-shutdown");
-      powerLabel.textContent = "關機中…";
-      powerSub.textContent = state.transitionElapsedSec + " 秒";
-    }
+      if (!state.isHostConfigured) {
+        powerCaption.textContent = "請先點右上角「設定」配對主機";
+        powerCaption.classList.remove("hidden");
+      } else {
+        powerCaption.classList.add("hidden");
+      }
+      setStatusLed("led-offline", "狀態　關機");
+    } else if (st === "BOOTING") {
+      bootBorder.classList.remove("hidden");
+      powerBtn.disabled = true;
+      powerBtn.className = "power-btn state-booting";
+      powerLabel.textContent = "開機中";
+      powerCaption.classList.add("hidden");
 
-    if (state.errorMessage) {
-      errorBanner.textContent = state.errorMessage;
-      errorBanner.classList.remove("hidden");
-      unconfiguredBox.classList.add("hidden");
-    } else if (!state.isHostConfigured) {
-      errorBanner.classList.add("hidden");
-      unconfiguredBox.classList.remove("hidden");
-    } else {
-      errorBanner.classList.add("hidden");
-      unconfiguredBox.classList.add("hidden");
-    }
+      var elapsed = state.transitionElapsedSec || 0;
+      var timeout = state.bootTimeoutSec || 120;
+      var frac = clamp(elapsed / Math.max(1, timeout), 0.05, 1);
+      var filledLen = Math.round(BOOT_RECT_PERIMETER * frac);
+      bootBorderProgress.setAttribute("stroke-dasharray", filledLen + " " + BOOT_RECT_PERIMETER);
 
-    footerStatus.textContent = "";
+      setStatusLed("led-online led-blink", "狀態　開機中　" + formatMmSs(elapsed));
+    } else if (st === "WAITING_LOGIN") {
+      bootBorder.classList.add("hidden");
+      powerBtn.disabled = true;
+      powerBtn.className = "power-btn state-waiting";
+      powerLabel.textContent = "等待登入";
+      powerCaption.textContent = "登入 Windows 後可監控與關機";
+      powerCaption.classList.remove("hidden");
+      setStatusLed("led-online", "狀態　已開機・等待登入");
+    }
   };
 
   window.onMetrics = function (payload) {
@@ -823,31 +922,30 @@
 
   window.onQrScanned = function (data) {
     if (!data || !data.apiKey) {
-      hintApiKey.textContent = "QR Code 無法解析為有效 API Key";
-      hintApiKey.className = "field-hint error";
+      qrFeedback.textContent = "QR Code 無法解析為有效 API Key";
+      qrFeedback.className = "qr-feedback is-error";
       return;
     }
 
     inputApiKey.value = data.apiKey;
     var filled = ["API Key"];
-
     if (data.mac && isValidMac(data.mac)) {
       inputMac.value = normalizeMac(data.mac);
       filled.push("MAC");
     }
-    if (data.hostname && (!inputName.value.trim() || inputName.value.trim() === "Windows 主機")) {
+    if (data.hostname && (!inputName.value.trim() || inputName.value.trim() === "Windows 主機" || inputName.value.trim() === "主力機")) {
       inputName.value = data.hostname;
       filled.push("主機名稱");
     }
 
-    hintApiKey.textContent = "已掃描填入：" + filled.join("、") + "（請記得按儲存）";
-    hintApiKey.className = "field-hint ok";
-    validateForm();
+    qrFeedback.textContent = "已掃描填入：" + filled.join("、") + "，請按右上角「儲存」";
+    qrFeedback.className = "qr-feedback";
+    validateSettingsForm();
   };
 
   window.onQrScanError = function (msg) {
-    hintApiKey.textContent = msg || "QR Code 格式不正確";
-    hintApiKey.className = "field-hint error";
+    qrFeedback.textContent = msg || "QR Code 格式不正確";
+    qrFeedback.className = "qr-feedback is-error";
   };
 
   var b = bridge();
