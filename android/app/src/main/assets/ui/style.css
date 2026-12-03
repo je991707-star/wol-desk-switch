@@ -1136,24 +1136,56 @@ html, body {
   color: var(--primary);
 }
 
-/* 連線診斷 */
+/* 進階選項（預設收合，展開後顯示縮排連線診斷，不使用 height 動畫） */
 .diag-section {
   margin-top: 16px;
+  border-top: 1px solid var(--hairline);
 }
 
-.diag-title {
-  margin: 0;
-  font-size: 11px;
-  line-height: 15px;
-  font-weight: 500;
-  letter-spacing: 0.2px;
-  color: var(--ink-variant);
-  padding-bottom: 6px;
+.adv-trigger {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 0;
+  border: 0;
   border-bottom: 1px solid var(--hairline);
+  background-color: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.adv-trigger:active {
+  background-color: var(--surface-container);
+}
+
+.adv-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ink-variant);
+}
+
+.adv-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-variant);
+  flex-shrink: 0;
+  display: block;
+  transition: transform 150ms linear;
+  -webkit-transition: -webkit-transform 150ms linear;
+}
+
+.diag-section.is-expanded .adv-chevron {
+  transform: rotate(180deg);
+  -webkit-transform: rotate(180deg);
 }
 
 .diag-list {
   border-bottom: 1px solid var(--hairline);
+  padding-left: 14px;
 }
 
 .diag-row {
@@ -1169,8 +1201,8 @@ html, body {
 }
 
 .diag-label {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 400;
   color: var(--ink-variant);
   flex-shrink: 0;
@@ -1178,10 +1210,10 @@ html, body {
 }
 
 .diag-val {
-  font-size: 15px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
-  color: var(--ink);
+  color: var(--ink-variant);
   text-align: right;
   word-break: break-all;
 }

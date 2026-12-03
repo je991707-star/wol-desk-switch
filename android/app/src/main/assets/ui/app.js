@@ -111,9 +111,14 @@
   var errTimeout = document.getElementById("err-timeout");
   var qrFeedback = document.getElementById("qr-feedback");
 
+  var advSection = document.getElementById("adv-section");
+  var btnToggleAdv = document.getElementById("btn-toggle-adv");
+  var diagList = document.getElementById("diag-list");
   var diagIp = document.getElementById("diag-ip");
   var diagPing = document.getElementById("diag-ping");
   var diagHealth = document.getElementById("diag-health");
+
+  var advancedExpanded = false;
 
   function bridge() {
     return window.AndroidBridge || null;
@@ -790,6 +795,23 @@
   });
   inputTimeout.addEventListener("input", validateSettingsForm);
 
+  function renderAdvancedSection() {
+    if (advancedExpanded) {
+      advSection.classList.add("is-expanded");
+      diagList.classList.remove("hidden");
+      btnToggleAdv.setAttribute("aria-expanded", "true");
+    } else {
+      advSection.classList.remove("is-expanded");
+      diagList.classList.add("hidden");
+      btnToggleAdv.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  btnToggleAdv.addEventListener("click", function () {
+    advancedExpanded = !advancedExpanded;
+    renderAdvancedSection();
+  });
+
   function populateSettingsForm(state) {
     inputName.value = state.hostName || "";
     inputMac.value = state.mac || "";
@@ -800,6 +822,8 @@
     apiKeyVisible = false;
     apiKeyEditing = false;
     renderApiKeyDisplay();
+    advancedExpanded = false;
+    renderAdvancedSection();
     inputTimeout.value = String(state.bootTimeoutSec || 120);
     qrFeedback.className = "qr-feedback hidden";
     qrFeedback.textContent = "";

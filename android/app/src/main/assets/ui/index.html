@@ -271,10 +271,15 @@
       </button>
       <div id="qr-feedback" class="qr-feedback hidden"></div>
 
-      <!-- 連線診斷 -->
-      <section class="diag-section" aria-label="連線診斷">
-        <h2 class="diag-title">連線診斷</h2>
-        <div class="diag-list">
+      <!-- 進階選項（預設收合，展開後顯示連線診斷） -->
+      <section id="adv-section" class="diag-section" aria-label="進階選項">
+        <button id="btn-toggle-adv" type="button" class="adv-trigger" aria-expanded="false" aria-controls="diag-list">
+          <span class="adv-title">進階選項</span>
+          <svg class="adv-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <div id="diag-list" class="diag-list hidden">
           <div class="diag-row">
             <span class="diag-label">解析到的 IP</span>
             <span id="diag-ip" class="diag-val tabular">—</span>
