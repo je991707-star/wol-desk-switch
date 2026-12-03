@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wolagent/internal/metrics"
 	"wolagent/internal/power"
@@ -202,5 +203,55 @@ func TestPowerReturns501WhenUnsupported(t *testing.T) {
 		if rec.Code != http.StatusNotImplemented {
 			t.Errorf("POST %s: got %d, want 501", path, rec.Code)
 		}
+	}
+}
+
+func TestPhoneTrackerRecordsNonLoopbackHealthAndMetrics(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	tracker := NewPhoneTracker()
+	tracker.nowFunc = func() time.Time { return now }
+
+	h := NewHandler(Dependencies{
+		APIKey:         "secret",
+		HealthProvider: func(context.Context) HealthResponse { return HealthResponse{Hostname: "PC"} },
+		Metrics:        stubMetrics{},
+		Power:          stubPower{},
+		PhoneTracker:   tracker,
+	})
+
+	// 1. Loopback requests must be ignored
+	for _, addr := range []string{"127.0.0.1:54321", "[::1]:54321"} {
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.RemoteAddr = addr
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if seen, ip := tracker.Last(); !seen.IsZero() || ip != "" {
+		t.Fatalf("loopback should be ignored, got seen=%v ip=%q", seen, ip)
+	}
+
+	// 2. Unauthorized /metrics must be ignored
+	reqUnauth := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	reqUnauth.RemoteAddr = "192.168.1.99:55555"
+	h.ServeHTTP(httptest.NewRecorder(), reqUnauth)
+	if seen, ip := tracker.Last(); !seen.IsZero() || ip != "" {
+		t.Fatalf("unauthorized /metrics should be ignored, got seen=%v ip=%q", seen, ip)
+	}
+
+	// 3. Non-loopback /health records phone IP & timestamp
+	reqHealth := httptest.NewRequest(http.MethodGet, "/health", nil)
+	reqHealth.RemoteAddr = "192.168.1.50:49152"
+	h.ServeHTTP(httptest.NewRecorder(), reqHealth)
+	if seen, ip := tracker.Last(); !seen.Equal(now) || ip != "192.168.1.50" {
+		t.Fatalf("got seen=%v ip=%q, want %v 192.168.1.50", seen, ip, now)
+	}
+
+	// 4. Authorized /metrics from IPv4-mapped IPv6 updates timestamp & normalizes IP
+	now = now.Add(5 * time.Second)
+	reqMetrics := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	reqMetrics.RemoteAddr = "[::ffff:192.168.1.51]:49153"
+	reqMetrics.Header.Set("X-API-Key", "secret")
+	h.ServeHTTP(httptest.NewRecorder(), reqMetrics)
+	if seen, ip := tracker.Last(); !seen.Equal(now) || ip != "192.168.1.51" {
+		t.Fatalf("got seen=%v ip=%q, want %v 192.168.1.51", seen, ip, now)
 	}
 }

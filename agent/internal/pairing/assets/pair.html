@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WolAgent — 手機配對</title>
+  <link rel="stylesheet" href="/pair.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div class="brand-row">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 3v9"></path>
+          <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+        </svg>
+        <h1 class="brand-title">WolAgent</h1>
+      </div>
+
+      <div id="status-row" class="status-row tabular" role="status" aria-live="polite">
+        <span id="status-led" class="status-led {{if .APIRunning}}led-online{{else}}led-offline{{end}}" aria-hidden="true"></span>
+        <span id="status-label" class="status-text {{if not .APIRunning}}is-error{{end}}">
+          {{if .APIRunning}}
+            <span>狀態</span>
+            <span>執行中</span>
+            <span id="status-detail">port {{.Port}}</span>
+          {{else}}
+            <span>狀態</span>
+            <span>錯誤</span>
+            <span id="status-detail">{{if .Error}}{{.Error}}{{else}}API 服務未執行{{end}}</span>
+          {{end}}
+        </span>
+      </div>
+    </header>
+
+    <section class="section-pair" aria-label="配對">
+      <h2 class="section-title">配對</h2>
+
+      <div id="pair-qr-panel" class="{{if not .APIRunning}}hidden{{end}}">
+        <div class="qr-frame">
+          <span class="qr-corner tl" aria-hidden="true"></span>
+          <span class="qr-corner tr" aria-hidden="true"></span>
+          <span class="qr-corner bl" aria-hidden="true"></span>
+          <span class="qr-corner br" aria-hidden="true"></span>
+          <img id="qr-img" class="qr-img" src="/qr.png" alt="WolAgent 配對 QR Code" />
+        </div>
+        <p class="qr-caption">以手機 App「掃描 QR Code 配對」掃描</p>
+      </div>
+
+      <div id="pair-offline-panel" class="offline-panel {{if .APIRunning}}hidden{{end}}">
+        <p id="offline-desc" class="offline-desc">
+          API 服務未執行，目前無法產生配對 QR Code。請確認背景服務已啟動且 port {{.Port}} 未被其他程式占用後重試。
+        </p>
+        <button id="btn-refresh" type="button" class="primary-btn">重新整理</button>
+      </div>
+    </section>
+
+    <section class="spec-table" aria-label="主機資訊">
+      <div class="spec-row">
+        <span class="spec-label">主機名稱</span>
+        <span id="info-hostname" class="spec-val">{{if .Hostname}}{{.Hostname}}{{else}}—{{end}}</span>
+      </div>
+      <div class="spec-row">
+        <span class="spec-label">MAC 位址</span>
+        <span id="info-mac" class="spec-val tabular">{{if .MAC}}{{.MAC}}{{else}}尚未偵測{{end}}</span>
+      </div>
+      <div class="spec-row spec-row-key">
+        <span class="spec-label">API Key</span>
+        <div class="key-ctrl">
+          <span id="api-key-display" class="key-val is-masked tabular" data-key="{{.APIKey}}">••••••••</span>
+          <div class="key-actions">
+            <button id="btn-toggle-key" type="button" class="outline-btn">顯示</button>
+            <button id="btn-copy-key" type="button" class="outline-btn">複製</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-phone" aria-label="手機連線">
+      <h2 class="section-title section-title-lined">手機連線</h2>
+
+      <div id="phone-connected" class="phone-table hidden">
+        <div class="spec-row">
+          <span class="spec-label">最後連線</span>
+          <span id="phone-last-seen" class="spec-val tabular">—</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-label">手機 IP</span>
+          <span id="phone-ip" class="spec-val tabular">—</span>
+        </div>
+      </div>
+
+      <div id="phone-empty" class="phone-empty">尚未有手機連線</div>
+    </section>
+
+    <footer class="footer-note">
+      此頁面僅限本機開啟。關閉頁面不影響手機開關機與監控。
+    </footer>
+  </main>
+
+  <script src="/pair.js"></script>
+</body>
+</html>

@@ -2,9 +2,11 @@ package pairing
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"image/color"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,189 +20,118 @@ const (
 	PairURL    = "http://127.0.0.1:47802/pair"
 )
 
+//go:embed assets/pair.html assets/pair.css assets/pair.js
+var assetFS embed.FS
+
+var (
+	pairPageTmpl = template.Must(template.ParseFS(assetFS, "assets/pair.html"))
+	qrFgColor    = color.RGBA{R: 0x1A, G: 0x1A, B: 0x18, A: 0xFF}
+	qrBgColor    = color.RGBA{R: 0xEF, G: 0xED, B: 0xE7, A: 0xFF}
+)
+
 type Info struct {
 	APIKey   string `json:"apiKey"`
 	MAC      string `json:"mac"`
 	Hostname string `json:"hostname"`
 }
 
+type Status struct {
+	APIRunning    bool    `json:"apiRunning"`
+	Port          int     `json:"port"`
+	Error         string  `json:"error"`
+	LastPhoneSeen *string `json:"lastPhoneSeen"`
+	LastPhoneIP   string  `json:"lastPhoneIp"`
+}
+
 type InfoProvider func() Info
+type StatusProvider func() Status
+
+type pageData struct {
+	Info
+	APIRunning bool
+	Port       int
+	Error      string
+}
 
 type Server struct {
 	srv    *http.Server
 	logger *slog.Logger
 }
 
-var pairPageTmpl = template.Must(template.New("pair").Parse(`<!DOCTYPE html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WolAgent — 手機配對</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 28px 16px;
-      background: #f3f2ee;
-      color: #1f2328;
-      font-family: "Microsoft JhengHei UI", "Segoe UI", sans-serif;
-      display: flex;
-      justify-content: center;
-    }
-    .card {
-      width: 100%;
-      max-width: 420px;
-      background: #ffffff;
-      border: 1px solid #dfddd6;
-      border-radius: 10px;
-      padding: 24px;
-    }
-    h1 {
-      margin: 0 0 6px 0;
-      font-size: 20px;
-      font-weight: 600;
-    }
-    .sub {
-      margin: 0 0 20px 0;
-      font-size: 13px;
-      color: #646970;
-    }
-    .qr-wrap {
-      background: #ffffff;
-      border: 1px solid #e2dfd7;
-      border-radius: 8px;
-      padding: 16px;
-      text-align: center;
-      margin-bottom: 18px;
-    }
-    .qr-wrap img {
-      width: 240px;
-      height: 240px;
-      display: inline-block;
-    }
-    .row {
-      margin-bottom: 12px;
-    }
-    .label {
-      font-size: 12px;
-      color: #646970;
-      margin-bottom: 4px;
-    }
-    .value {
-      font-family: Consolas, monospace;
-      font-size: 14px;
-      color: #1f2328;
-    }
-    .key-row {
-      display: flex;
-      align-items: center;
-    }
-    .key-input {
-      flex: 1;
-      height: 36px;
-      padding: 0 10px;
-      border: 1px solid #ccc8be;
-      border-radius: 6px;
-      background: #faf9f6;
-      font-family: Consolas, monospace;
-      font-size: 13px;
-      color: #1f2328;
-    }
-    .copy-btn {
-      height: 36px;
-      padding: 0 14px;
-      margin-left: 8px;
-      border: 1px solid #1f2328;
-      border-radius: 6px;
-      background: #1f2328;
-      color: #ffffff;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .copy-btn:active {
-      background: #3a4048;
-    }
-    .note {
-      margin-top: 16px;
-      font-size: 12px;
-      color: #7c8189;
-      line-height: 1.5;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>WolAgent 手機配對</h1>
-    <p class="sub">在手機 App 設定頁點「掃描 QR」即可自動填入 API Key 與 MAC。</p>
-    <div class="qr-wrap">
-      <img src="/qr.png" alt="Pairing QR Code" />
-    </div>
-    <div class="row">
-      <div class="label">主機名稱</div>
-      <div class="value">{{.Hostname}}</div>
-    </div>
-    <div class="row">
-      <div class="label">MAC 位址</div>
-      <div class="value">{{if .MAC}}{{.MAC}}{{else}}（尚未偵測）{{end}}</div>
-    </div>
-    <div class="row">
-      <div class="label">API Key</div>
-      <div class="key-row">
-        <input id="apiKey" class="key-input" type="text" readonly value="{{.APIKey}}" />
-        <button id="copyBtn" class="copy-btn" type="button">複製</button>
-      </div>
-    </div>
-    <div class="note">此配對頁面僅監聽本機 127.0.0.1:47802，不對區網開放。</div>
-  </div>
-  <script>
-    document.getElementById("copyBtn").addEventListener("click", function () {
-      var input = document.getElementById("apiKey");
-      input.select();
-      var btn = this;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(input.value).then(function () {
-          btn.textContent = "已複製";
-          setTimeout(function () { btn.textContent = "複製"; }, 1500);
-        });
-      } else {
-        document.execCommand("copy");
-        btn.textContent = "已複製";
-        setTimeout(function () { btn.textContent = "複製"; }, 1500);
-      }
-    });
-  </script>
-</body>
-</html>
-`))
-
-func NewServer(provider InfoProvider, logger *slog.Logger) *Server {
+func NewHandler(infoProvider InfoProvider, statusProvider StatusProvider, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if statusProvider == nil {
+		statusProvider = func() Status {
+			return Status{APIRunning: true, Port: 47800}
+		}
+	}
+
+	cssBytes, _ := assetFS.ReadFile("assets/pair.css")
+	jsBytes, _ := assetFS.ReadFile("assets/pair.js")
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/pair", http.StatusFound)
 	})
 	mux.HandleFunc("GET /pair", func(w http.ResponseWriter, r *http.Request) {
-		info := provider()
+		info := infoProvider()
+		st := statusProvider()
+		if st.Port == 0 {
+			st.Port = 47800
+		}
+		data := pageData{
+			Info:       info,
+			APIRunning: st.APIRunning,
+			Port:       st.Port,
+			Error:      st.Error,
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		if err := pairPageTmpl.Execute(w, info); err != nil {
+		if err := pairPageTmpl.Execute(w, data); err != nil {
 			logger.Error("render pair page failed", "err", err)
 		}
 	})
+	mux.HandleFunc("GET /pair.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(cssBytes)
+	})
+	mux.HandleFunc("GET /pair.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(jsBytes)
+	})
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		st := statusProvider()
+		if st.Port == 0 {
+			st.Port = 47800
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(st)
+	})
 	mux.HandleFunc("GET /qr.png", func(w http.ResponseWriter, r *http.Request) {
-		info := provider()
+		info := infoProvider()
 		payload, err := json.Marshal(info)
 		if err != nil {
 			http.Error(w, "encode error", http.StatusInternalServerError)
 			return
 		}
-		pngBytes, err := qrcode.Encode(string(payload), qrcode.Medium, 256)
+		qr, err := qrcode.New(string(payload), qrcode.Medium)
 		if err != nil {
 			http.Error(w, "qrcode error", http.StatusInternalServerError)
+			return
+		}
+		qr.DisableBorder = true
+		qr.ForegroundColor = qrFgColor
+		qr.BackgroundColor = qrBgColor
+		pngBytes, err := qr.PNG(256)
+		if err != nil {
+			http.Error(w, "qrcode png error", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
@@ -208,10 +139,18 @@ func NewServer(provider InfoProvider, logger *slog.Logger) *Server {
 		_, _ = w.Write(pngBytes)
 	})
 
+	return mux
+}
+
+func NewServer(infoProvider InfoProvider, statusProvider StatusProvider, logger *slog.Logger) *Server {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
 	return &Server{
 		srv: &http.Server{
 			Addr:              ListenAddr,
-			Handler:           mux,
+			Handler:           NewHandler(infoProvider, statusProvider, logger),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
 		logger: logger,

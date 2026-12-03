@@ -163,7 +163,7 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 | `0.0.0.0:47800` | `GET /metrics` | `X-API-Key`（相容 `X-Token`） | 回傳最新一筆效能監控快照（顯式輸出 `null`） |
 | `0.0.0.0:47800` | `POST /power/shutdown` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /s /t 10`（`CREATE_NO_WINDOW`）；他平台回 `501` |
 | `0.0.0.0:47800` | `POST /power/cancel` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /a`；他平台回 `501` |
-| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png` | 僅限本機 | 顯示配對 QR Code（`{"apiKey","mac","hostname"}`）、API Key 複製、MAC 與主機名稱；**不開防火牆** |
+| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png`、`GET /status` | 僅限本機 | `go:embed` 內嵌離線 DeskPulse 配對頁面，顯示四角角標 QR Code（`{"apiKey","mac","hostname"}`）、API Key 遮蔽／顯示／複製、API 狀態與未執行替代畫面，以及每 2 秒輪詢 `/status` 更新最近手機連線時間與 IP；**不開防火牆** |
 
 ### 5.3 監控資料來源與按需取樣
 

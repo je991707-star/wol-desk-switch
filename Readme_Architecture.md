@@ -58,11 +58,12 @@
 
 ### 模組與入口
 - `agent/go.mod`、`agent/go.sum`：Go module 與依賴鎖定（`fyne.io/systray`、`gopsutil/v4`、`go-qrcode`、`lumberjack.v2`、`golang.org/x/sys`）。
-- `agent/cmd/wolagent/main.go`：單一行程入口，設定 lumberjack 7 天輪替日誌（`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server、本機配對 server、按需監控取樣器與系統匣，並於退出時優雅關閉 HTTP server。
-- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 嵌入 Windows 執行檔圖示、manifest 與版本資訊。
+- `agent/assets/icons/`：細線電源符號 SVG 原始檔（`app.svg` 無 LED；`tray_dark_ok/err.svg` 與 `tray_light_ok/err.svg` 附右下角綠 `#2E9E4F`／紅 `#C62828` LED），由 `agent/scripts/generate-icons.mjs` 轉換為多尺寸 `.ico`（16／20／24／32／48 px）、非 Windows `.png` 與執行檔圖示。
+- `agent/cmd/wolagent/main.go`：單一行程入口，設定 lumberjack 7 天輪替日誌（`%LOCALAPPDATA%\WolAgent\logs\wolagent.log`）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server（掛載 `PhoneTracker`）、本機配對 server（提供 API 狀態與最後手機連線資訊）、按需監控取樣器與系統匣，並於退出時優雅關閉 HTTP server。
+- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 由 `app.svg` 轉換結果嵌入 Windows 執行檔電源圖示、manifest 與版本資訊。
 
 ### 內部套件（`agent/internal/`）
-- `internal/api/server.go`、`server_test.go`、`testdata/*.golden.json`：純被動 HTTP API（監聽 `0.0.0.0:47800`），提供 `GET /health`、`GET /metrics`、`POST /power/shutdown`、`POST /power/cancel`，以常數時間驗證 `X-API-Key`（相容舊 `X-Token`），並附 golden file 相容性測試。
+- `internal/api/server.go`、`server_test.go`、`testdata/*.golden.json`：純被動 HTTP API（監聽 `0.0.0.0:47800`），提供 `GET /health`、`GET /metrics`、`POST /power/shutdown`、`POST /power/cancel`，以常數時間驗證 `X-API-Key`（相容舊 `X-Token`），內建記憶體內 `PhoneTracker` 記錄最後一次非 loopback 的 `/health` 或已驗證 `/metrics` 請求時間與來源 IP（不影響對外 API 行為），並附 golden file 與追蹤測試。
 - `internal/metrics/`：
   - `models.go`：`/metrics` JSON 資料模型（顯式保留 `null` 欄位）。
   - `calculators.go`、`metrics_test.go`：Pure Go CPU 差值、網路速率、GPU `engtype_3D` 加總／上限 100 與 `null` JSON 測試。
@@ -72,9 +73,9 @@
 - `internal/power/`：`power.go`、`power_windows.go`（`CREATE_NO_WINDOW` 執行 `shutdown /s /t 10` 與 `shutdown /a`）、`power_darwin.go`、`power_linux.go`（回傳 `ErrNotSupported`，API 回 `501`）。
 - `internal/netinfo/`：`netinfo.go`、`netinfo_test.go`，以 `net.Dial("udp", "8.8.8.8:53")` 找出對外介面並對應 `net.Interfaces()` 取得大寫 `:` 分隔 MAC，支援設定檔手動覆寫。
 - `internal/config/`：`config.go`、`paths_windows.go`（`C:\ProgramData\WolAgent\config.json` 與舊版 `C:\Program Files\WolAgent\appsettings.json` 遷移）、`paths_darwin.go`、`paths_linux.go`、`config_test.go`。
-- `internal/pairing/server.go`：僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair` 配對頁面與 `/qr.png` QR Code 圖片（編碼 `{"apiKey","mac","hostname"}`）。
+- `internal/pairing/`：`server.go`、`server_test.go` 與 `go:embed` 內嵌之離線 DeskPulse 暖紙白前端（`assets/pair.html`、`pair.css`、`pair.js`）；僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair`（含四角角標 QR Code、API Key 預設遮蔽／顯示／複製、API 狀態與未執行替代版面、每 2 秒輪詢 `/status` 更新「手機連線」區塊）、`/qr.png`（編碼 `{"apiKey","mac","hostname"}`）與 `/status`。
 - `internal/autostart/`：`autostart.go`、`autostart_windows.go`（搭配 `HKLM Run` 與 `HKCU StartupApproved\Run` 控制目前使用者開機啟動狀態）、`autostart_darwin.go`、`autostart_linux.go`（stub）。
-- `internal/tray/`：`tray.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_*.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`。
+- `internal/tray/`：`tray.go`、`tray_test.go`、`theme_windows.go`（每 10 秒輪詢 `HKCU\...\Personalize\SystemUsesLightTheme` 自動切換深／淺工作列圖示）、`theme_other.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_{dark,light}_{ok,err}.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`。
 
 ### Windows 安裝與維運腳本（`agent/scripts/windows/`）
 - `install.ps1`：需系統管理員權限，移除舊版 `.NET` 服務／執行檔、遷移設定至 `C:\ProgramData\WolAgent\config.json`、安裝 `wolagent.exe` 至 `C:\Program Files\WolAgent\`、寫入 `HKLM Run`、建立私人網路專用 TCP 47800 與 ICMPv4 Echo（type 8）兩條防火牆規則，並透過 `explorer.exe` 以目前使用者身分（非系統管理員）啟動程式。

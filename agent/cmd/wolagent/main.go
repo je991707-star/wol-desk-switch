@@ -77,6 +77,12 @@ func main() {
 		return info.MAC
 	}
 
+	phoneTracker := api.NewPhoneTracker()
+
+	var apiStateMu sync.RWMutex
+	apiRunning := true
+	apiErrMsg := ""
+
 	apiHandler := api.NewHandler(api.Dependencies{
 		APIKey: cfg.APIKey,
 		HealthProvider: func(rctx context.Context) api.HealthResponse {
@@ -87,9 +93,10 @@ func main() {
 				UptimeSec: int64(up),
 			}
 		},
-		Metrics: sampler,
-		Power:   power.NewController(),
-		Logger:  logger,
+		Metrics:      sampler,
+		Power:        power.NewController(),
+		PhoneTracker: phoneTracker,
+		Logger:       logger,
 	})
 
 	apiServer := &http.Server{
@@ -101,17 +108,44 @@ func main() {
 		logger.Info("WolAgent HTTP API listening", "addr", listenAddr)
 		if sErr := apiServer.Serve(ln); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
 			logger.Error("HTTP API server error", "err", sErr)
+			apiStateMu.Lock()
+			apiRunning = false
+			apiErrMsg = sErr.Error()
+			apiStateMu.Unlock()
 			tray.SetErrorState(sErr.Error())
 		}
 	}()
 
-	pairServer := pairing.NewServer(func() pairing.Info {
-		return pairing.Info{
-			APIKey:   cfg.APIKey,
-			MAC:      resolveMAC(),
-			Hostname: hostname,
-		}
-	}, logger)
+	pairServer := pairing.NewServer(
+		func() pairing.Info {
+			return pairing.Info{
+				APIKey:   cfg.APIKey,
+				MAC:      resolveMAC(),
+				Hostname: hostname,
+			}
+		},
+		func() pairing.Status {
+			apiStateMu.RLock()
+			running := apiRunning
+			errMsg := apiErrMsg
+			apiStateMu.RUnlock()
+
+			lastSeen, lastIP := phoneTracker.Last()
+			var seenPtr *string
+			if !lastSeen.IsZero() {
+				s := lastSeen.UTC().Format(time.RFC3339)
+				seenPtr = &s
+			}
+			return pairing.Status{
+				APIRunning:    running,
+				Port:          cfg.Port,
+				Error:         errMsg,
+				LastPhoneSeen: seenPtr,
+				LastPhoneIP:   lastIP,
+			}
+		},
+		logger,
+	)
 
 	initialErr := ""
 	if pErr := pairServer.Start(); pErr != nil {

@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
+	"time"
 
 	"fyne.io/systray"
 
 	"wolagent/internal/autostart"
 )
+
+const themePollInterval = 10 * time.Second
 
 type Options struct {
 	Port         int
@@ -20,20 +24,84 @@ type Options struct {
 	Logger       *slog.Logger
 }
 
+var (
+	stateMu      sync.Mutex
+	trayReady    bool
+	trayPort     int
+	trayErrText  string
+	trayIsLight  bool
+	themeStopCh  chan struct{}
+	themeStopOne sync.Once
+)
+
+func selectIcon(lightTaskbar bool, isErr bool) []byte {
+	if lightTaskbar {
+		if isErr {
+			return iconLightErr
+		}
+		return iconLightOK
+	}
+	if isErr {
+		return iconDarkErr
+	}
+	return iconDarkOK
+}
+
+func applyIconAndTooltipLocked() {
+	if !trayReady {
+		return
+	}
+	isErr := trayErrText != ""
+	systray.SetIcon(selectIcon(trayIsLight, isErr))
+	if isErr {
+		systray.SetTooltip(fmt.Sprintf("WolAgent：錯誤（%s）", trayErrText))
+	} else {
+		systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）", trayPort))
+	}
+}
+
 func Run(opts Options) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	stateMu.Lock()
+	trayPort = opts.Port
+	trayErrText = opts.InitialError
+	trayIsLight = isSystemLightTheme()
+	themeStopCh = make(chan struct{})
+	themeStopOne = sync.Once{}
+	stateMu.Unlock()
+
 	onReady := func() {
-		if opts.InitialError != "" {
-			systray.SetIcon(iconErr)
-			systray.SetTooltip(fmt.Sprintf("WolAgent：錯誤（%s）", opts.InitialError))
-		} else {
-			systray.SetIcon(iconOK)
-			systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）", opts.Port))
-		}
+		stateMu.Lock()
+		trayReady = true
+		trayIsLight = isSystemLightTheme()
+		applyIconAndTooltipLocked()
+		stopCh := themeStopCh
+		stateMu.Unlock()
+
+		// Poll Windows taskbar theme every 10s to adapt icon contrast automatically.
+		go func() {
+			ticker := time.NewTicker(themePollInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopCh:
+					return
+				case <-ticker.C:
+					light := isSystemLightTheme()
+					stateMu.Lock()
+					if light != trayIsLight {
+						trayIsLight = light
+						applyIconAndTooltipLocked()
+						logger.Info("updated tray icon for taskbar theme change", "lightTheme", light)
+					}
+					stateMu.Unlock()
+				}
+			}
+		}()
 
 		mPair := systray.AddMenuItem("顯示配對 QR Code", "在瀏覽器開啟本機配對頁面")
 		mLogs := systray.AddMenuItem("開啟日誌資料夾", "開啟 WolAgent 日誌目錄")
@@ -56,6 +124,8 @@ func Run(opts Options) {
 		go func() {
 			for {
 				select {
+				case <-stopCh:
+					return
 				case <-mPair.ClickedCh:
 					if err := OpenURL(opts.PairURL); err != nil {
 						logger.Warn("open pairing url failed", "err", err)
@@ -95,6 +165,13 @@ func Run(opts Options) {
 	}
 
 	onExit := func() {
+		stateMu.Lock()
+		trayReady = false
+		stopCh := themeStopCh
+		stateMu.Unlock()
+		if stopCh != nil {
+			themeStopOne.Do(func() { close(stopCh) })
+		}
 		logger.Info("systray exited")
 	}
 
@@ -102,6 +179,8 @@ func Run(opts Options) {
 }
 
 func SetErrorState(reason string) {
-	systray.SetIcon(iconErr)
-	systray.SetTooltip(fmt.Sprintf("WolAgent：錯誤（%s）", reason))
+	stateMu.Lock()
+	trayErrText = reason
+	applyIconAndTooltipLocked()
+	stateMu.Unlock()
 }

@@ -1,0 +1,373 @@
+:root {
+  --bg: #EFEDE7;
+  --surface: #EFEDE7;
+  --surface-container: #E4E2DB;
+  --surface-container-high: #D8D6CE;
+  --ink: #1A1A18;
+  --ink-variant: #666560;
+  --hairline: #C8C6BF;
+  --primary: #E2541B;
+  --on-primary-white: #FFFFFF;
+  --led-online: #2E9E4F;
+  --led-offline: #C62828;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.page {
+  width: 100%;
+  max-width: 704px;
+  padding: 28px 32px 24px 32px;
+}
+
+/* ==================== 頂部品牌與狀態列 ==================== */
+.header {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--primary);
+  flex-shrink: 0;
+  display: block;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 34px;
+  line-height: 38px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+}
+
+.status-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-led {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.led-online {
+  background-color: var(--led-online);
+}
+
+.led-offline {
+  background-color: var(--led-offline);
+}
+
+.status-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.status-text.is-error {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* ==================== 配對區塊 ==================== */
+.section-pair {
+  padding-top: 18px;
+}
+
+.section-title {
+  margin: 0 0 12px 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.section-title-lined {
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.qr-frame {
+  position: relative;
+  width: 212px;
+  height: 212px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qr-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: var(--ink);
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+}
+
+.qr-corner.tl {
+  top: 0;
+  left: 0;
+  border-top-width: 1px;
+  border-left-width: 1px;
+}
+
+.qr-corner.tr {
+  top: 0;
+  right: 0;
+  border-top-width: 1px;
+  border-right-width: 1px;
+}
+
+.qr-corner.bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1px;
+  border-left-width: 1px;
+}
+
+.qr-corner.br {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1px;
+  border-right-width: 1px;
+}
+
+.qr-img {
+  width: 188px;
+  height: 188px;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr-caption {
+  margin: 12px 0 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+/* API 未執行替代版面 */
+.offline-panel {
+  padding-bottom: 12px;
+}
+
+.offline-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--ink-variant);
+}
+
+.primary-btn {
+  margin-top: 16px;
+  min-height: 44px;
+  padding: 10px 28px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background-color: var(--primary);
+  color: var(--on-primary-white);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 120ms linear;
+}
+
+.primary-btn:hover {
+  opacity: 0.92;
+}
+
+.primary-btn:active {
+  opacity: 0.85;
+}
+
+/* ==================== 主機資訊細線規格表 ==================== */
+.spec-table {
+  margin-top: 18px;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.spec-row {
+  min-height: 44px;
+  padding: 9px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.spec-row:last-child {
+  border-bottom: none;
+}
+
+.spec-label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ink-variant);
+  flex-shrink: 0;
+}
+
+.spec-val {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+}
+
+/* API Key 列 */
+.key-ctrl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.key-val {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: right;
+  word-break: break-all;
+}
+
+.key-val.is-masked {
+  font-family: Roboto, Arial, Helvetica, sans-serif;
+  font-size: 14px;
+  letter-spacing: 5px;
+  word-break: normal;
+  white-space: nowrap;
+}
+
+.key-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.outline-btn {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms linear;
+}
+
+.outline-btn:hover {
+  background-color: var(--surface-container);
+}
+
+.outline-btn:active {
+  background-color: var(--surface-container-high);
+}
+
+/* ==================== 手機連線區塊 ==================== */
+.section-phone {
+  margin-top: 20px;
+}
+
+.phone-table {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.phone-empty {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+/* ==================== 頁尾說明 ==================== */
+.footer-note {
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-variant);
+}
+
+/* ==================== 窄視窗（480x800 等） ==================== */
+@media (max-width: 560px) {
+  .page {
+    padding: 20px 20px 20px 20px;
+  }
+
+  .brand-title {
+    font-size: 30px;
+    line-height: 36px;
+  }
+
+  .spec-row-key {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .key-ctrl {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .key-val.is-masked {
+    letter-spacing: 3px;
+  }
+}

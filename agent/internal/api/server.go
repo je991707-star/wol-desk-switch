@@ -6,12 +6,64 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"wolagent/internal/metrics"
 	"wolagent/internal/power"
 )
+
+// PhoneTracker records the last non-loopback phone /health or /metrics request in memory.
+type PhoneTracker struct {
+	mu       sync.RWMutex
+	lastSeen time.Time
+	lastIP   string
+	nowFunc  func() time.Time
+}
+
+func NewPhoneTracker() *PhoneTracker {
+	return &PhoneTracker{nowFunc: time.Now}
+}
+
+func (p *PhoneTracker) RecordRequest(remoteAddr string) {
+	if p == nil {
+		return
+	}
+	host := strings.TrimSpace(remoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
+		return
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
+
+	nowFn := p.nowFunc
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
+
+	p.mu.Lock()
+	p.lastSeen = now
+	p.lastIP = ip.String()
+	p.mu.Unlock()
+}
+
+func (p *PhoneTracker) Last() (time.Time, string) {
+	if p == nil {
+		return time.Time{}, ""
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.lastSeen, p.lastIP
+}
 
 type HealthResponse struct {
 	Hostname  string `json:"hostname"`
@@ -30,6 +82,7 @@ type Dependencies struct {
 	HealthProvider HealthProvider
 	Metrics        MetricsProvider
 	Power          power.Controller
+	PhoneTracker   *PhoneTracker
 	Logger         *slog.Logger
 }
 
@@ -42,6 +95,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		deps.PhoneTracker.RecordRequest(r.RemoteAddr)
 		resp := deps.HealthProvider(r.Context())
 		writeJSON(w, http.StatusOK, resp)
 	})
@@ -52,6 +106,7 @@ func NewHandler(deps Dependencies) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		deps.PhoneTracker.RecordRequest(r.RemoteAddr)
 		snap := deps.Metrics.GetSnapshot(r.Context())
 		writeJSON(w, http.StatusOK, snap)
 	})

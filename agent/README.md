@@ -27,8 +27,9 @@
 ## 2. 安裝 Go 與建置
 
 1. 安裝目前穩定版 Go（建議 Go 1.24+，可從 [go.dev/dl](https://go.dev/dl/) 下載）。
-2. （選用）若修改了圖示或版本資訊，於 `agent/cmd/wolagent` 執行 `go-winres` 重新產生 `.syso`：
+2. （選用）若修改了 `assets/icons/*.svg`，先執行轉換腳本產生多尺寸系統匣 `.ico`／`.png` 與執行檔圖示，再執行 `go-winres` 重新產生 `.syso`：
    ```powershell
+   node .\scripts\generate-icons.mjs
    go run github.com/tc-hib/go-winres@latest make --in cmd/wolagent/winres/winres.json --out cmd/wolagent/rsrc
    ```
 3. 執行單元測試與建置 Windows 無主控台單一執行檔：
@@ -77,8 +78,9 @@ powershell -ExecutionPolicy Bypass -File ".\scripts\windows\uninstall.ps1"
 
 ## 4. 系統匣操作與日誌位置
 
+- **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），並每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列。
 - **系統匣右鍵選單**：
-  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（含 QR Code、API Key 複製、MAC、主機名稱）。
+  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（DeskPulse 離線配對頁，含 QR Code、API Key 遮蔽／顯示／複製、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
   - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\WolAgent\logs\`（以 lumberjack 自動輪替，保留 7 天）。
   - **開機時自動啟動**：切換 `HKCU\...\Explorer\StartupApproved\Run`（與工作管理員「啟動應用程式」同步）。
   - **結束**：跳出確認對話框後先優雅關閉 HTTP server 再退出。
