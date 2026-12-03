@@ -89,7 +89,21 @@
   var inputFixedIp = document.getElementById("input-fixed-ip");
   var inputBroadcast = document.getElementById("input-broadcast");
   var inputApiKey = document.getElementById("input-apikey");
+  var apikeyPill = document.getElementById("apikey-pill");
+  var apikeyMasked = document.getElementById("apikey-masked");
+  var apikeyDots = document.getElementById("apikey-dots");
+  var apikeyTail = document.getElementById("apikey-tail");
+  var btnToggleApiKey = document.getElementById("btn-toggle-apikey");
+  var iconEyeOpen = document.getElementById("icon-eye-open");
+  var iconEyeOff = document.getElementById("icon-eye-off");
+  var btnCopyApiKey = document.getElementById("btn-copy-apikey");
+  var iconCopy = document.getElementById("icon-copy");
+  var iconCopied = document.getElementById("icon-copied");
   var inputTimeout = document.getElementById("input-timeout");
+
+  var apiKeyVisible = false;
+  var apiKeyEditing = false;
+  var copyResetTimer = null;
 
   var errMac = document.getElementById("err-mac");
   var errFixedIp = document.getElementById("err-fixed-ip");
@@ -619,6 +633,110 @@
   }
 
   // ==================== 設定頁（常駐可編輯欄位） ====================
+  function buildMaskDots(count) {
+    var dots = "";
+    for (var i = 0; i < count; i++) {
+      dots += "\u2022";
+    }
+    return dots;
+  }
+
+  function renderApiKeyDisplay() {
+    var val = inputApiKey.value.trim();
+    var showInput = apiKeyVisible || apiKeyEditing;
+
+    if (showInput) {
+      apikeyPill.classList.add("is-editing");
+      apikeyMasked.classList.add("hidden");
+      inputApiKey.classList.remove("hidden");
+    } else {
+      apikeyPill.classList.remove("is-editing");
+      inputApiKey.classList.add("hidden");
+      apikeyMasked.classList.remove("hidden");
+      if (!val) {
+        apikeyDots.textContent = "";
+        apikeyTail.textContent = "未設定";
+        apikeyMasked.classList.add("is-empty");
+      } else if (val.length <= 4) {
+        apikeyDots.textContent = buildMaskDots(val.length);
+        apikeyTail.textContent = "";
+        apikeyMasked.classList.remove("is-empty");
+      } else {
+        var dotCount = Math.min(12, Math.max(8, val.length - 4));
+        apikeyDots.textContent = buildMaskDots(dotCount);
+        apikeyTail.textContent = val.slice(-4);
+        apikeyMasked.classList.remove("is-empty");
+      }
+    }
+
+    if (apiKeyVisible) {
+      iconEyeOpen.classList.add("hidden");
+      iconEyeOff.classList.remove("hidden");
+    } else {
+      iconEyeOpen.classList.remove("hidden");
+      iconEyeOff.classList.add("hidden");
+    }
+
+    btnCopyApiKey.disabled = !val;
+  }
+
+  function copyApiKeyToClipboard(text) {
+    if (!text) return false;
+    var ok = false;
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "readonly");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {
+      ok = false;
+    }
+    return ok;
+  }
+
+  apikeyMasked.addEventListener("click", function () {
+    apiKeyEditing = true;
+    renderApiKeyDisplay();
+    setTimeout(function () {
+      inputApiKey.focus();
+    }, 20);
+  });
+
+  inputApiKey.addEventListener("blur", function () {
+    apiKeyEditing = false;
+    renderApiKeyDisplay();
+  });
+
+  btnToggleApiKey.addEventListener("click", function () {
+    apiKeyVisible = !apiKeyVisible;
+    apiKeyEditing = false;
+    renderApiKeyDisplay();
+  });
+
+  btnCopyApiKey.addEventListener("click", function () {
+    var val = inputApiKey.value.trim();
+    if (!val) return;
+    copyApiKeyToClipboard(val);
+    vibrate(25);
+    iconCopy.classList.add("hidden");
+    iconCopied.classList.remove("hidden");
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer);
+    }
+    copyResetTimer = setTimeout(function () {
+      iconCopied.classList.add("hidden");
+      iconCopy.classList.remove("hidden");
+      copyResetTimer = null;
+    }, 1500);
+  });
+
   function validateSettingsForm() {
     var macRaw = inputMac.value.trim();
     var macOk = isValidMac(macRaw);
@@ -666,7 +784,10 @@
   inputMac.addEventListener("input", validateSettingsForm);
   inputFixedIp.addEventListener("input", validateSettingsForm);
   inputBroadcast.addEventListener("input", validateSettingsForm);
-  inputApiKey.addEventListener("input", validateSettingsForm);
+  inputApiKey.addEventListener("input", function () {
+    btnCopyApiKey.disabled = !inputApiKey.value.trim();
+    validateSettingsForm();
+  });
   inputTimeout.addEventListener("input", validateSettingsForm);
 
   function populateSettingsForm(state) {
@@ -676,6 +797,9 @@
     inputBroadcast.value = state.broadcastOverride || "";
     inputBroadcast.placeholder = state.detectedBroadcast || "未設定";
     inputApiKey.value = state.apiKey || "";
+    apiKeyVisible = false;
+    apiKeyEditing = false;
+    renderApiKeyDisplay();
     inputTimeout.value = String(state.bootTimeoutSec || 120);
     qrFeedback.className = "qr-feedback hidden";
     qrFeedback.textContent = "";
@@ -842,6 +966,8 @@
     }
 
     inputApiKey.value = data.apiKey;
+    apiKeyEditing = false;
+    renderApiKeyDisplay();
     var filled = ["API Key"];
     if (data.mac && isValidMac(data.mac)) {
       inputMac.value = normalizeMac(data.mac);

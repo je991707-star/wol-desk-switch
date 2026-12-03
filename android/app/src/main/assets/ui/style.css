@@ -955,6 +955,111 @@ html, body {
   font-weight: 400;
 }
 
+/* API Key 遮罩膠囊＋顯示／複製按鈕 */
+.apikey-ctrl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.apikey-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  background-color: var(--surface-container);
+  border-radius: 8px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  transition: background-color 120ms linear;
+}
+
+.apikey-pill.is-editing {
+  flex: 1;
+}
+
+.apikey-masked {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background-color: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+  max-width: 100%;
+}
+
+.apikey-dots {
+  font-family: Roboto, Arial, Helvetica, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  letter-spacing: 1.5px;
+  overflow: hidden;
+  text-overflow: clip;
+  min-width: 0;
+}
+
+.apikey-tail {
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+.apikey-masked.is-empty .apikey-tail {
+  margin-left: 0;
+  color: var(--ink-variant);
+  font-weight: 400;
+}
+
+.apikey-input {
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.apikey-icon-btn {
+  width: 32px;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--ink-variant);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
+.apikey-icon-btn:active {
+  background-color: var(--surface-container);
+  color: var(--ink);
+}
+
+.apikey-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-key-act {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
 .cfg-input-num::-webkit-inner-spin-button,
 .cfg-input-num::-webkit-outer-spin-button {
   -webkit-appearance: none;

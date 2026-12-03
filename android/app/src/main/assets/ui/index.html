@@ -214,10 +214,35 @@
         </div>
 
         <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-apikey">
+          <div class="cfg-row">
             <span class="cfg-label">API Key</span>
-            <input id="input-apikey" class="cfg-input tabular" type="password" placeholder="未設定" autocomplete="off" />
-          </label>
+            <div class="apikey-ctrl">
+              <div id="apikey-pill" class="apikey-pill">
+                <button id="apikey-masked" type="button" class="apikey-masked tabular" aria-label="編輯 API Key"><span id="apikey-dots" class="apikey-dots"></span><span id="apikey-tail" class="apikey-tail">未設定</span></button>
+                <input id="input-apikey" class="cfg-input apikey-input tabular hidden" type="text" placeholder="未設定" autocomplete="off" />
+              </div>
+              <button id="btn-toggle-apikey" type="button" class="apikey-icon-btn" aria-label="顯示或隱藏 API Key">
+                <svg id="icon-eye-open" class="icon-key-act" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg id="icon-eye-off" class="icon-key-act hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"></path>
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                  <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>
+              </button>
+              <button id="btn-copy-apikey" type="button" class="apikey-icon-btn" aria-label="複製 API Key">
+                <svg id="icon-copy" class="icon-key-act" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <svg id="icon-copied" class="icon-key-act hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="cfg-row-wrap">

@@ -26,7 +26,7 @@
 - `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、Android 7.x 相容 PNG 圖示與 API 26+ Adaptive Icon。
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
-- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線介面，依 Stitch 設計稿以 `360×640`（直向）與 `640×360`（橫向）等比例換算排版：頂部含主機名稱／目前 IP（橫向時右側並排狀態 LED 與 IP）與無框齒輪圖示「設定」按鈕；非 `ONLINE`（`OFF`／`BOOTING`／預留 `WAITING_LOGIN`）顯示中央圓形電源鍵（開機中沿外圈繪製 16 段圓形 SVG 進度環）；`ONLINE`／`SHUTTING_DOWN` 顯示 CPU／GPU 20 格分段式長條、細線分隔規格表（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度）與 2 秒橫向橘色填滿「長按關機」按鈕；底部為 LED 狀態列與暫態錯誤行；另含 div 遮罩底部面板式關機確認對話框，以及採圖示返回／儲存、常駐表單欄位（API Key 以密碼遮罩顯示）、淺色外框「掃描 QR Code 配對」按鈕與連線診斷（含預留 `ping` 欄位）之設定頁。
+- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線介面，依 Stitch 設計稿以 `360×640`（直向）與 `640×360`（橫向）等比例換算排版：頂部含主機名稱／目前 IP（橫向時右側並排狀態 LED 與 IP）與無框齒輪圖示「設定」按鈕；非 `ONLINE`（`OFF`／`BOOTING`／預留 `WAITING_LOGIN`）顯示中央圓形電源鍵（開機中沿外圈繪製 16 段圓形 SVG 進度環）；`ONLINE`／`SHUTTING_DOWN` 顯示 CPU／GPU 20 格分段式長條、細線分隔規格表（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度）與 2 秒橫向橘色填滿「長按關機」按鈕；底部為 LED 狀態列與暫態錯誤行；另含 div 遮罩底部面板式關機確認對話框，以及採圖示返回／儲存、常駐表單欄位（API Key 預設顯示圓點遮罩＋末 4 碼膠囊，附顯示切換與複製按鈕）、淺色外框「掃描 QR Code 配對」按鈕與連線診斷（含預留 `ping` 欄位）之設定頁。
 - `style.css`：集中於 `:root` 的 DeskPulse 色彩 CSS 變數與純 Flexbox 樣式（零外部依賴、不含 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），依比例換算直向（`390 → 360`）與橫向（`720×405 → 640×360`）免捲動版面與 1.2s LED 閃爍動畫，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
 - `app.js`：純 ES5 前端邏輯，負責五狀態渲染（預留 `WAITING_LOGIN`）、`window.onMetrics(...)` 增量 DOM 更新（原地更新文字／寬度／20 格分段 class，不重建 DOM；依設計稿記憶體／VRAM 標示 `GB`、磁碟顯示 `剩餘 … / … GiB` 並以深色長條代表已用空間比例，忽略 `tempC`）、null 欄位隱藏、2 秒長按關機（提前放開即時取消）、錯誤訊息 5 秒淡出、設定頁常駐表單即時驗證與 `AndroidBridge` 雙向通訊。
 
