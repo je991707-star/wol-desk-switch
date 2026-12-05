@@ -31,7 +31,7 @@
 ### 前端介面（`android/app/src/main/assets/ui/`）
 - `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線直向介面（依 390×884 設計稿比例換算至 360×640，移除橫向版面），包含四個畫面與三個底部面板：
   - **主機列表**：固定頁首（標題「主機」＋右上「＋」）、2 欄正方形面板格狀排列（依狀態顯示右上動作鍵與左下 CPU 圓環／12 段開機進度環／「—」）、橫跨兩欄且位於出錯列下方的 5 秒自動消失錯誤卡片，以及無主機時的空狀態頁。
-  - **主機詳情**：固定頁首（2 台以上顯示返回箭頭與主機名稱下拉切換，單主機隱藏返回與下拉改提供「＋」方便新增第 2 台，右側齒輪進設定）、非在線狀態顯示中央大圓形電源鍵（`BOOTING` 外圈 16 段 SVG 進度環、`WAITING_LOGIN` 灰顯並附提示文字）、`ONLINE`／`SHUTTING_DOWN` 顯示圓角 CPU／GPU 20 格分段面板與細線分隔數據面板（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度），固定頁尾為 2 秒橫向填滿「長按關機」膠囊按鈕與 LED 狀態列（`SHUTTING_DOWN` 紅燈閃爍且面板降透明度）。
+  - **主機詳情**：固定頁首（一律顯示返回箭頭，2 台以上於主機名稱旁顯示下拉箭頭供切換主機、僅 1 台時隱藏且不可點擊，右側齒輪進設定）、非在線狀態顯示中央大圓形電源鍵（`BOOTING` 外圈 16 段 SVG 進度環、`WAITING_LOGIN` 灰顯並附提示文字）、`ONLINE`／`SHUTTING_DOWN` 顯示圓角 CPU／GPU 20 格分段面板與細線分隔數據面板（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度），固定頁尾為 2 秒橫向填滿「長按關機」膠囊按鈕與 LED 狀態列（`SHUTTING_DOWN` 紅燈閃爍且面板降透明度）。
   - **主機設定**：固定頁首（返回＋主機名稱＋儲存圖示）、兩張圓角表單面板（API Key 採圓點遮蔽＋末 4 碼膠囊、眼睛切換與複製按鈕）、「重新掃描 QR Code」膠囊按鈕、預設收合之「進階選項」（即時更新解析 IP／最後 ping／最後 `/health`），以及底部「刪除此主機」。
   - **新增主機**：固定頁首（返回＋「新增主機」）、頂部「掃描 QR Code」膠囊按鈕、手動輸入表單（即時驗證與行內橘色錯誤文字，API Key 填寫後轉遮蔽膠囊），固定頁尾為「新增」按鈕。
   - **底部面板與提示**：以 div 遮罩實作「切換主機」、「關機確認」、「刪除確認」底部面板與一次性 Toast 提示。
@@ -40,7 +40,7 @@
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/app/`）
 - `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
-- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（0 台或 2 台以上進列表、1 台直接進詳細畫面）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 主機每 2 秒輪詢、主機列表對所有 `ONLINE` 主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；新增主機時若 MAC 與既有主機相同則改為更新並導向該主機詳情顯示一次性提示。
+- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 主機每 2 秒輪詢、主機列表對所有 `ONLINE` 主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；新增主機時若 MAC 與既有主機相同則改為更新並導向該主機詳情顯示一次性提示。
 - `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），支援 `ClearError` 事件與主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
 - `wol/MacAddress.kt`：Pure Kotlin MAC 位址解析、格式驗證（接受 `:` 或 `-` 分隔與 1–2 位十六進位）與正規化（轉大寫、統一 `:`、補齊前導 0）。
 - `wol/MagicPacket.kt`：Pure Kotlin 102-byte Magic Packet payload 建構，以及取得／釋放 `WifiManager.MulticastLock` 並透過 UDP 廣播至 port 9 與 7（各 3 次、間隔 100ms）的傳送實作。

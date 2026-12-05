@@ -342,11 +342,6 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun onRefreshBroadcast() {
-            runOnUiThread { viewModel.refreshDetectedBroadcast() }
-        }
-
-        @JavascriptInterface
         fun copyToClipboard(text: String) {
             runOnUiThread { copyTextToClipboard(text) }
         }

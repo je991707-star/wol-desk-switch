@@ -164,18 +164,13 @@ class HostViewModel(
                     var nextSelected = current.selectedHostId
                     if (!initialRouteApplied) {
                         initialRouteApplied = true
-                        if (hosts.size == 1) {
-                            nextScreen = AppScreen.DETAIL
-                            nextSelected = hosts[0].id
-                        } else {
-                            nextScreen = AppScreen.LIST
-                            nextSelected = hosts.firstOrNull()?.id
-                        }
+                        nextScreen = AppScreen.LIST
+                        nextSelected = hosts.firstOrNull()?.id
                     } else {
                         if (nextSelected != null && hosts.none { it.id == nextSelected }) {
                             nextSelected = hosts.firstOrNull()?.id
                             if (nextScreen == AppScreen.DETAIL || nextScreen == AppScreen.SETTINGS) {
-                                nextScreen = if (hosts.size == 1) AppScreen.DETAIL else AppScreen.LIST
+                                nextScreen = AppScreen.LIST
                             }
                         }
                         if (hosts.isEmpty() && nextScreen != AppScreen.ADD_HOST) {
@@ -222,16 +217,7 @@ class HostViewModel(
     }
 
     fun openList() {
-        if (_uiState.value.hosts.size == 1) {
-            _uiState.update {
-                it.copy(
-                    screen = AppScreen.DETAIL,
-                    selectedHostId = it.hosts[0].id,
-                )
-            }
-        } else {
-            _uiState.update { it.copy(screen = AppScreen.LIST) }
-        }
+        _uiState.update { it.copy(screen = AppScreen.LIST) }
         syncMetricsPolling()
     }
 
@@ -265,20 +251,14 @@ class HostViewModel(
                 true
             }
             AppScreen.ADD_HOST -> {
-                val targetScreen = if (snap.hosts.size == 1) AppScreen.DETAIL else AppScreen.LIST
-                val targetId = if (snap.hosts.size == 1) snap.hosts[0].id else snap.selectedHostId
-                _uiState.update { it.copy(screen = targetScreen, selectedHostId = targetId) }
+                _uiState.update { it.copy(screen = AppScreen.LIST) }
                 syncMetricsPolling()
                 true
             }
             AppScreen.DETAIL -> {
-                if (snap.hosts.size >= 2) {
-                    _uiState.update { it.copy(screen = AppScreen.LIST) }
-                    syncMetricsPolling()
-                    true
-                } else {
-                    false
-                }
+                _uiState.update { it.copy(screen = AppScreen.LIST) }
+                syncMetricsPolling()
+                true
             }
             AppScreen.LIST -> false
         }
@@ -316,11 +296,10 @@ class HostViewModel(
                     syncMetricsPolling()
                 }
                 is AddOrUpdateHostResult.Added -> {
-                    val goDetail = res.allHosts.size == 1
                     _uiState.update {
                         it.copy(
                             selectedHostId = res.host.id,
-                            screen = if (goDetail) AppScreen.DETAIL else AppScreen.LIST,
+                            screen = AppScreen.LIST,
                         )
                     }
                     restartHostHealthPolling(res.host.id, immediate = true)
@@ -370,11 +349,9 @@ class HostViewModel(
             metricsPollingJobs.remove(hostId)?.second?.cancel()
             val remaining = settingsRepository.deleteHost(hostId)
             _uiState.update { current ->
-                val nextScreen = if (remaining.size == 1) AppScreen.DETAIL else AppScreen.LIST
-                val nextSelected = remaining.firstOrNull()?.id
                 current.copy(
-                    screen = nextScreen,
-                    selectedHostId = nextSelected,
+                    screen = AppScreen.LIST,
+                    selectedHostId = remaining.firstOrNull()?.id,
                 )
             }
             syncMetricsPolling()

@@ -134,10 +134,6 @@ input {
   background: #E4E2DB;
 }
 
-.top-bar-right .icon-btn + .icon-btn {
-  margin-left: 4px;
-}
-
 .back-btn {
   margin-left: -8px;
   margin-right: 6px;

@@ -54,7 +54,6 @@
   var detailHostName = document.getElementById("detail-host-name");
   var detailHostChevron = document.getElementById("detail-host-chevron");
   var detailHostIp = document.getElementById("detail-host-ip");
-  var btnDetailAdd = document.getElementById("btn-detail-add");
   var btnDetailSettings = document.getElementById("btn-detail-settings");
 
   var detailPowerStage = document.getElementById("detail-power-stage");
@@ -499,7 +498,7 @@
     };
 
     if (host.status === "BOOTING") {
-      center.className = "tile-ring-center is-centered";
+      center.className = "tile-ring-center";
       ref.bootSegs = buildSegmentedRing(svg, 31, 31, 24.5, 12, 7, 6);
       updateSegmentedRing(ref.bootSegs, host.transitionElapsedSec, host.bootTimeoutSec);
       var timeSpan = document.createElement("span");
@@ -544,7 +543,7 @@
   function applyTileCpuRing(ref, hostId) {
     if (!ref || ref.status !== "ONLINE" || !ref.arcEl) {
       if (ref && ref.status !== "BOOTING" && ref.centerEl) {
-        ref.centerEl.className = "tile-ring-center is-centered";
+        ref.centerEl.className = "tile-ring-center";
         ref.centerEl.innerHTML = "<span class=\"tile-ring-dash\">\u2014</span>";
       }
       return;
@@ -558,7 +557,7 @@
     if (cpuUsage === null) {
       ref.arcEl.setAttribute("opacity", "0");
       ref.arcEl.setAttribute("stroke-dashoffset", TILE_RING_C.toFixed(2));
-      ref.centerEl.className = "tile-ring-center is-centered";
+      ref.centerEl.className = "tile-ring-center";
       ref.centerEl.innerHTML = "<span class=\"tile-ring-dash\">\u2014</span>";
       return;
     }
@@ -1009,15 +1008,13 @@
 
     var multi = (state.hosts || []).length >= 2;
     if (multi) {
-      btnDetailBack.classList.remove("hidden");
       detailHostChevron.classList.remove("hidden");
       btnHostSwitcher.classList.remove("is-static");
-      btnDetailAdd.classList.add("hidden");
+      btnHostSwitcher.disabled = false;
     } else {
-      btnDetailBack.classList.add("hidden");
       detailHostChevron.classList.add("hidden");
       btnHostSwitcher.classList.add("is-static");
-      btnDetailAdd.classList.remove("hidden");
+      btnHostSwitcher.disabled = true;
     }
 
     detailHostName.textContent = host.name || "Windows 主機";
@@ -1709,11 +1706,6 @@
     if (appState && appState.hosts && appState.hosts.length >= 2) {
       openSwitchSheet();
     }
-  });
-
-  btnDetailAdd.addEventListener("click", function () {
-    var b = bridge();
-    if (b && b.onOpenAddHost) b.onOpenAddHost();
   });
 
   btnDetailSettings.addEventListener("click", function () {

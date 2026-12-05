@@ -58,12 +58,6 @@
         </div>
 
         <div class="top-bar-right">
-          <button id="btn-detail-add" class="icon-btn hidden" type="button" aria-label="新增主機">
-            <svg viewBox="0 0 24 24" class="svg-icon svg-icon-lg" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-          </button>
           <button id="btn-detail-settings" class="icon-btn" type="button" aria-label="主機設定">
             <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
@@ -458,7 +452,7 @@
 
     <!-- ==================== 底部面板：關機確認 ==================== -->
     <div id="sheet-shutdown-mask" class="sheet-mask hidden">
-      <div class="sheet-panel sheet-confirm-panel">
+      <div class="sheet-panel">
         <div class="sheet-title">確定要關機？</div>
         <p class="sheet-desc">主機將在 10 秒後關機</p>
         <div class="sheet-actions">
@@ -470,7 +464,7 @@
 
     <!-- ==================== 底部面板：刪除確認 ==================== -->
     <div id="sheet-delete-mask" class="sheet-mask hidden">
-      <div class="sheet-panel sheet-confirm-panel">
+      <div class="sheet-panel">
         <div id="sheet-delete-title" class="sheet-title">刪除主機？</div>
         <p class="sheet-desc">刪除後需要重新掃描 QR Code 才能再次加入</p>
         <div class="sheet-actions">
