@@ -1,74 +1,101 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>DeskPulse — WOL 開機鍵</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>WolAgent</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- 主畫面 -->
-  <div id="main-view" class="view">
-    <header class="top-header">
-      <div class="header-left">
-        <h1 id="host-title" class="host-title">主力機</h1>
-        <div class="header-meta">
-          <div class="land-status-row">
-            <span id="status-led-land" class="status-led led-offline" aria-hidden="true"></span>
-            <span id="status-line-land" class="land-status-text tabular">狀態　關機</span>
-          </div>
-          <span id="host-ip" class="host-ip tabular">—</span>
+  <div id="app">
+
+    <!-- ==================== 1. 主機列表 ==================== -->
+    <section id="view-list" class="screen">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <h1 class="screen-title">主機</h1>
         </div>
-      </div>
-      <button id="btn-open-settings" type="button" class="icon-btn" aria-label="設定">
-        <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.82 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-      </button>
-    </header>
+        <div class="top-bar-right">
+          <button id="btn-list-add" class="icon-btn" type="button" aria-label="新增主機">
+            <svg viewBox="0 0 24 24" class="svg-icon svg-icon-lg" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
 
-    <!-- OFF / BOOTING / WAITING_LOGIN 圓形中央電源鍵 -->
-    <main id="power-stage" class="power-stage">
-      <div class="power-frame">
-        <!-- BOOTING 16 段圓形進度環 -->
-        <svg id="boot-ring" class="boot-ring hidden" viewBox="0 0 224 224" aria-hidden="true">
-          <defs>
-            <mask id="boot-progress-mask">
-              <circle id="boot-mask-arc" cx="112" cy="112" r="108" fill="none" stroke="white" stroke-width="6" stroke-dasharray="0 678.58"></circle>
-            </mask>
-          </defs>
-          <circle cx="112" cy="112" r="108" fill="none" stroke="#C8C6BF" stroke-width="2.5" stroke-dasharray="34 8.4"></circle>
-          <circle cx="112" cy="112" r="108" fill="none" stroke="#E2541B" stroke-width="2.5" stroke-dasharray="34 8.4" mask="url(#boot-progress-mask)"></circle>
-        </svg>
+      <main class="screen-body list-body">
+        <div id="host-grid" class="host-grid"></div>
 
-        <button id="power-btn" type="button" class="power-btn state-off">
-          <svg class="power-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 3v9"></path>
-            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-          </svg>
-          <span id="power-label" class="power-label">開機</span>
-        </button>
-      </div>
+        <div id="list-empty" class="list-empty hidden">
+          <p class="list-empty-text">尚未新增主機</p>
+          <button id="btn-empty-add" class="pill-btn pill-btn-accent list-empty-btn" type="button">新增主機</button>
+        </div>
+      </main>
+    </section>
 
-      <p id="power-caption" class="power-caption is-hidden-opacity">登入 Windows 後可監控與關機</p>
-    </main>
+    <!-- ==================== 2. 主機詳情 ==================== -->
+    <section id="view-detail" class="screen hidden">
+      <header class="top-bar detail-top-bar">
+        <div class="top-bar-left detail-header-left">
+          <button id="btn-detail-back" class="icon-btn back-btn" type="button" aria-label="返回列表">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="11 6 5 12 11 18"></polyline>
+            </svg>
+          </button>
 
-    <!-- ONLINE / SHUTTING_DOWN 監控儀表板 -->
-    <main id="monitor-stage" class="monitor-stage hidden">
-      <div id="monitor-body" class="monitor-body">
-        <!-- 直向：上方 CPU/GPU；橫向：左欄 CPU/GPU + 長按關機 -->
-        <section class="mon-primary">
-          <div class="gauges-wrap">
-            <!-- CPU -->
-            <div id="block-cpu" class="gauge-col gauge-cpu">
-              <div class="gauge-top-row">
-                <span class="gauge-label">CPU</span>
-                <span id="cpu-name-land" class="gauge-name-inline"></span>
-              </div>
-              <div class="gauge-num-row tabular">
-                <span id="cpu-val" class="gauge-num">--</span>
-                <span class="gauge-unit">%</span>
+          <button id="btn-host-switcher" class="host-switcher" type="button" aria-label="切換主機">
+            <span class="host-switcher-row">
+              <span id="detail-host-name" class="detail-host-name">主機</span>
+              <svg id="detail-host-chevron" viewBox="0 0 24 24" class="svg-icon-sm switcher-chevron" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </span>
+            <span id="detail-host-ip" class="detail-host-ip tabular">尚未解析</span>
+          </button>
+        </div>
+
+        <div class="top-bar-right">
+          <button id="btn-detail-add" class="icon-btn hidden" type="button" aria-label="新增主機">
+            <svg viewBox="0 0 24 24" class="svg-icon svg-icon-lg" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <button id="btn-detail-settings" class="icon-btn" type="button" aria-label="主機設定">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="screen-body detail-body">
+        <!-- 非在線狀態：OFF / BOOTING / WAITING_LOGIN -->
+        <div id="detail-power-stage" class="detail-power-stage hidden">
+          <div class="power-circle-wrap">
+            <svg id="detail-boot-ring" class="detail-boot-ring hidden" viewBox="0 0 168 168" aria-hidden="true"></svg>
+            <button id="btn-detail-power" class="detail-power-btn" type="button" aria-label="開機">
+              <svg viewBox="0 0 24 24" class="detail-power-icon" aria-hidden="true">
+                <line x1="12" y1="3" x2="12" y2="11"></line>
+                <path d="M17.3 6.7a7.5 7.5 0 1 1-10.6 0"></path>
+              </svg>
+            </button>
+          </div>
+          <p id="detail-power-caption" class="detail-power-caption hidden">登入 Windows 後可監控與關機</p>
+        </div>
+
+        <!-- 在線 / 關機中：監控面板 -->
+        <div id="detail-monitor-stage" class="detail-monitor-stage hidden">
+          <div id="panel-compute" class="panel compute-panel">
+            <div id="block-cpu" class="compute-col">
+              <div class="compute-label">CPU</div>
+              <div class="compute-value-row">
+                <span id="cpu-val" class="compute-num tabular">--</span>
+                <span class="compute-unit">%</span>
               </div>
               <div id="cpu-segs" class="seg-bar" aria-hidden="true">
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
@@ -76,18 +103,16 @@
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
               </div>
-              <span id="cpu-name" class="gauge-name-sub"></span>
+              <div id="cpu-name" class="compute-model"></div>
             </div>
 
-            <!-- GPU -->
-            <div id="block-gpu" class="gauge-col gauge-gpu">
-              <div class="gauge-top-row">
-                <span class="gauge-label">GPU</span>
-                <span id="gpu-name-land" class="gauge-name-inline"></span>
-              </div>
-              <div class="gauge-num-row tabular">
-                <span id="gpu-val" class="gauge-num">--</span>
-                <span class="gauge-unit">%</span>
+            <div id="compute-divider" class="compute-divider"></div>
+
+            <div id="block-gpu" class="compute-col">
+              <div class="compute-label">GPU</div>
+              <div class="compute-value-row">
+                <span id="gpu-val" class="compute-num tabular">--</span>
+                <span class="compute-unit">%</span>
               </div>
               <div id="gpu-segs" class="seg-bar" aria-hidden="true">
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
@@ -95,222 +120,370 @@
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
                 <span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span>
               </div>
-              <span id="gpu-name" class="gauge-name-sub"></span>
+              <div id="gpu-name" class="compute-model"></div>
             </div>
           </div>
 
-          <!-- 橫向專用長按關機按鈕 -->
-          <div class="shutdown-slot-land">
-            <button id="hold-shutdown-land" type="button" class="hold-shutdown-btn">
-              <span id="hold-fill-land" class="hold-fill"></span>
-              <svg class="icon-power-sm hold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-                <path d="M12 3v9"></path>
-                <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+          <div id="panel-specs" class="panel specs-panel">
+            <div id="row-mem" class="spec-row">
+              <span class="spec-key">記憶體</span>
+              <span id="val-mem" class="spec-val tabular">--</span>
+            </div>
+            <div id="row-vram" class="spec-row">
+              <span class="spec-key">顯示記憶體</span>
+              <span id="val-vram" class="spec-val tabular">--</span>
+            </div>
+            <div id="row-disks" class="spec-row spec-row-disks">
+              <div class="spec-key disks-title">磁碟</div>
+              <div id="disks-list" class="disks-list"></div>
+            </div>
+            <div id="row-net" class="spec-row">
+              <span class="spec-key">下載 / 上傳</span>
+              <span id="val-net" class="spec-val tabular">--</span>
+            </div>
+            <div id="row-uptime" class="spec-row">
+              <span class="spec-key">開機時間</span>
+              <span id="val-uptime" class="spec-val tabular">--</span>
+            </div>
+            <div id="metrics-empty-hint" class="metrics-empty-hint hidden">讀取監控資料中…</div>
+          </div>
+        </div>
+
+        <!-- 詳細畫面錯誤卡片 -->
+        <div id="detail-error-card" class="error-card hidden">
+          <span id="detail-error-text" class="error-card-text"></span>
+          <button id="btn-detail-error-close" class="error-card-close" type="button">關閉</button>
+        </div>
+      </main>
+
+      <footer class="detail-footer">
+        <div id="detail-hold-wrap" class="detail-hold-wrap hidden">
+          <button id="btn-hold-shutdown" class="hold-btn" type="button">
+            <span id="hold-fill" class="hold-fill" aria-hidden="true"></span>
+            <span class="hold-btn-inner">
+              <svg viewBox="0 0 24 24" class="hold-power-icon" aria-hidden="true">
+                <line x1="12" y1="3" x2="12" y2="11"></line>
+                <path d="M17.3 6.7a7.5 7.5 0 1 1-10.6 0"></path>
               </svg>
-              <span id="hold-label-land" class="hold-label">長按關機</span>
-            </button>
-          </div>
-        </section>
-
-        <!-- 直向：中段細線規格表；橫向：右欄細線規格表 -->
-        <section id="spec-table" class="mon-specs">
-          <div id="row-mem" class="spec-row">
-            <span class="spec-label">記憶體</span>
-            <span id="val-mem" class="spec-val tabular">--</span>
-          </div>
-          <div id="row-vram" class="spec-row">
-            <span class="spec-label">顯示記憶體</span>
-            <span id="val-vram" class="spec-val tabular">--</span>
-          </div>
-          <div id="row-disks" class="spec-row spec-row-disks">
-            <span class="spec-label disks-heading">磁碟</span>
-            <div id="disks-list" class="disks-list"></div>
-          </div>
-          <div id="row-net" class="spec-row">
-            <span class="spec-label">下載 / 上傳</span>
-            <span id="val-net" class="spec-val tabular">--</span>
-          </div>
-          <div id="row-uptime" class="spec-row">
-            <span class="spec-label">開機時間</span>
-            <span id="val-uptime" class="spec-val tabular">--</span>
-          </div>
-          <div id="metrics-empty-hint" class="metrics-empty-hint hidden">暫無資料</div>
-        </section>
-      </div>
-
-      <!-- 直向專用長按關機按鈕 -->
-      <div class="shutdown-slot-port">
-        <button id="hold-shutdown-port" type="button" class="hold-shutdown-btn">
-          <span id="hold-fill-port" class="hold-fill"></span>
-          <svg class="icon-power-sm hold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 3v9"></path>
-            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
-          </svg>
-          <span id="hold-label-port" class="hold-label">長按關機</span>
-        </button>
-      </div>
-    </main>
-
-    <!-- 暫態錯誤提示（僅顯示時出現，5 秒淡出） -->
-    <div id="error-line" class="error-line hidden"></div>
-
-    <!-- 底部狀態列 -->
-    <footer id="status-footer" class="status-footer">
-      <span id="status-led" class="status-led led-offline" aria-hidden="true"></span>
-      <span id="status-line" class="status-text tabular">狀態　關機</span>
-    </footer>
-  </div>
-
-  <!-- 設定頁 -->
-  <div id="settings-view" class="view hidden">
-    <header class="settings-header">
-      <button id="btn-back" type="button" class="icon-btn" aria-label="返回">
-        <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 12H5"></path>
-          <polyline points="12 19 5 12 12 5"></polyline>
-        </svg>
-      </button>
-      <h1 class="settings-title">設定</h1>
-      <button id="btn-save" type="button" class="icon-btn" aria-label="儲存">
-        <svg class="icon-nav" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-      </button>
-    </header>
-
-    <div class="settings-scroll">
-      <form id="settings-form" class="cfg-form" onsubmit="return false;">
-        <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-name">
-            <span class="cfg-label">主機名稱</span>
-            <input id="input-name" class="cfg-input" type="text" placeholder="主力機" autocomplete="off" />
-          </label>
+              <span id="hold-btn-label" class="hold-btn-label">長按關機</span>
+            </span>
+          </button>
         </div>
 
-        <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-mac">
-            <span class="cfg-label">MAC 位址</span>
-            <input id="input-mac" class="cfg-input tabular" type="text" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" autocapitalize="characters" />
-          </label>
-          <div id="err-mac" class="cfg-error hidden"></div>
+        <div class="detail-status-bar">
+          <span id="detail-status-led" class="led led-red"></span>
+          <span class="detail-status-prefix">狀態</span>
+          <span id="detail-status-text" class="detail-status-text tabular">關機</span>
         </div>
+      </footer>
+    </section>
 
-        <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-fixed-ip">
-            <span class="cfg-label">固定 IP（選填）</span>
-            <input id="input-fixed-ip" class="cfg-input tabular" type="text" placeholder="未設定" autocomplete="off" />
-          </label>
-          <div id="err-fixed-ip" class="cfg-error hidden"></div>
+    <!-- ==================== 3. 主機設定 ==================== -->
+    <section id="view-settings" class="screen hidden">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <button id="btn-settings-back" class="icon-btn back-btn" type="button" aria-label="返回">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="11 6 5 12 11 18"></polyline>
+            </svg>
+          </button>
+          <h1 id="settings-title" class="screen-title screen-title-sub">主機設定</h1>
         </div>
-
-        <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-broadcast">
-            <span class="cfg-label">廣播位址（選填）</span>
-            <input id="input-broadcast" class="cfg-input tabular" type="text" placeholder="未設定" autocomplete="off" />
-          </label>
-          <div id="err-broadcast" class="cfg-error hidden"></div>
+        <div class="top-bar-right">
+          <button id="btn-settings-save" class="icon-btn" type="button" aria-label="儲存設定">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+          </button>
         </div>
+      </header>
 
-        <div class="cfg-row-wrap">
-          <div class="cfg-row">
-            <span class="cfg-label">API Key</span>
-            <div class="apikey-ctrl">
-              <div id="apikey-pill" class="apikey-pill">
-                <button id="apikey-masked" type="button" class="apikey-masked tabular" aria-label="編輯 API Key"><span id="apikey-dots" class="apikey-dots"></span><span id="apikey-tail" class="apikey-tail">未設定</span></button>
-                <input id="input-apikey" class="cfg-input apikey-input tabular hidden" type="text" placeholder="未設定" autocomplete="off" />
+      <main class="screen-body settings-body">
+        <div class="panel form-panel">
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="set-name">主機名稱</label>
+              <input id="set-name" class="form-input" type="text" autocomplete="off" spellcheck="false" placeholder="例如：主力機">
+            </div>
+            <div id="set-err-name" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="set-mac">MAC 位址</label>
+              <input id="set-mac" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="AA:BB:CC:DD:EE:FF">
+            </div>
+            <div id="set-err-mac" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row form-row-last">
+            <div class="form-row-main form-row-apikey">
+              <label class="form-label" for="set-apikey">API Key</label>
+              <div class="apikey-controls">
+                <div id="set-apikey-pill" class="apikey-pill">
+                  <span id="set-apikey-masked" class="apikey-masked tabular"></span>
+                  <input id="set-apikey" class="apikey-input tabular hidden" type="text" autocomplete="off" spellcheck="false" placeholder="在配對頁面查看">
+                </div>
+                <button id="set-btn-eye" class="mini-icon-btn" type="button" aria-label="切換顯示 API Key">
+                  <svg id="set-eye-open" viewBox="0 0 24 24" class="svg-icon-md" aria-hidden="true">
+                    <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z"></path>
+                    <circle cx="12" cy="12" r="2.6"></circle>
+                  </svg>
+                  <svg id="set-eye-off" viewBox="0 0 24 24" class="svg-icon-md hidden" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.2 0-10-7-10-7a18.8 18.8 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A10.5 10.5 0 0 1 12 4c6.2 0 10 8 10 8a18.7 18.7 0 0 1-2.16 3.19"></path>
+                    <line x1="2" y1="2" x2="22" y2="22"></line>
+                  </svg>
+                </button>
+                <button id="set-btn-copy" class="mini-icon-btn" type="button" aria-label="複製 API Key">
+                  <svg id="set-icon-copy" viewBox="0 0 24 24" class="svg-icon-md" aria-hidden="true">
+                    <rect x="9" y="9" width="11" height="11" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <svg id="set-icon-check" viewBox="0 0 24 24" class="svg-icon-md hidden" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </button>
               </div>
-              <button id="btn-toggle-apikey" type="button" class="apikey-icon-btn" aria-label="顯示或隱藏 API Key">
-                <svg id="icon-eye-open" class="icon-key-act" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-                <svg id="icon-eye-off" class="icon-key-act hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"></path>
-                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                  <line x1="1" y1="1" x2="23" y2="23"></line>
-                </svg>
-              </button>
-              <button id="btn-copy-apikey" type="button" class="apikey-icon-btn" aria-label="複製 API Key">
-                <svg id="icon-copy" class="icon-key-act" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                </svg>
-                <svg id="icon-copied" class="icon-key-act hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-              </button>
             </div>
+            <div id="set-err-apikey" class="form-error hidden"></div>
           </div>
         </div>
 
-        <div class="cfg-row-wrap">
-          <label class="cfg-row" for="input-timeout">
-            <span class="cfg-label">開機逾時</span>
-            <div class="cfg-timeout-box">
-              <input id="input-timeout" class="cfg-input cfg-input-num tabular" type="number" inputmode="numeric" placeholder="120" />
-              <span class="cfg-unit">秒</span>
+        <div class="panel form-panel">
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="set-fixed-ip">固定 IP（選填）</label>
+              <input id="set-fixed-ip" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="自動偵測">
             </div>
-          </label>
-          <div id="err-timeout" class="cfg-error hidden"></div>
+            <div id="set-err-fixed-ip" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="set-broadcast">廣播位址（選填）</label>
+              <input id="set-broadcast" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="自動偵測">
+            </div>
+            <div id="set-err-broadcast" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row form-row-last">
+            <div class="form-row-main">
+              <label class="form-label" for="set-timeout">開機逾時</label>
+              <div class="timeout-wrap">
+                <input id="set-timeout" class="form-input timeout-input tabular" type="number" inputmode="numeric" min="10" max="600" value="90">
+                <span class="timeout-unit">秒</span>
+              </div>
+            </div>
+            <div id="set-err-timeout" class="form-error hidden"></div>
+          </div>
         </div>
-      </form>
 
-      <!-- 淺色外框掃描 QR Code 配對按鈕 -->
-      <button id="btn-scan-qr" type="button" class="qr-btn">
-        <svg class="icon-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="7" height="7"></rect>
-          <rect x="14" y="3" width="7" height="7"></rect>
-          <rect x="3" y="14" width="7" height="7"></rect>
-          <path d="M14 14h3v3h-3z"></path>
-          <path d="M20 14v3h-3"></path>
-          <path d="M14 20h6"></path>
-        </svg>
-        <span class="qr-btn-text">掃描 QR Code 配對</span>
-      </button>
-      <div id="qr-feedback" class="qr-feedback hidden"></div>
-
-      <!-- 進階選項（預設收合，展開後顯示連線診斷） -->
-      <section id="adv-section" class="diag-section" aria-label="進階選項">
-        <button id="btn-toggle-adv" type="button" class="adv-trigger" aria-expanded="false" aria-controls="diag-list">
-          <span class="adv-title">進階選項</span>
-          <svg class="adv-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="6 9 12 15 18 9"></polyline>
+        <button id="btn-settings-rescan" class="pill-btn pill-btn-accent qr-pill-btn" type="button">
+          <svg viewBox="0 0 24 24" class="qr-icon" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3h-3"></path>
+            <path d="M14 20h6"></path>
           </svg>
+          <span>重新掃描 QR Code</span>
         </button>
-        <div id="diag-list" class="diag-list hidden">
-          <div class="diag-row">
-            <span class="diag-label">解析到的 IP</span>
-            <span id="diag-ip" class="diag-val tabular">—</span>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">最後一次 ping</span>
-            <span id="diag-ping" class="diag-val tabular">—</span>
-          </div>
-          <div class="diag-row">
-            <span class="diag-label">最後一次 /health</span>
-            <span id="diag-health" class="diag-val tabular">尚未探測</span>
+
+        <div id="settings-error-card" class="error-card hidden">
+          <span id="settings-error-text" class="error-card-text"></span>
+          <button id="btn-settings-error-close" class="error-card-close" type="button">關閉</button>
+        </div>
+
+        <div id="adv-panel" class="panel adv-panel">
+          <button id="btn-toggle-adv" class="adv-header" type="button">
+            <span class="adv-title">進階選項</span>
+            <svg id="adv-chevron" viewBox="0 0 24 24" class="svg-icon-sm adv-chevron" aria-hidden="true">
+              <polyline points="9 6 15 12 9 18"></polyline>
+            </svg>
+          </button>
+          <div id="adv-body" class="adv-body hidden">
+            <div class="adv-row">
+              <span class="adv-key">解析到的 IP</span>
+              <span id="diag-ip" class="adv-val tabular">尚未解析</span>
+            </div>
+            <div class="adv-row">
+              <span class="adv-key">最後一次 ping</span>
+              <span id="diag-ping" class="adv-val tabular">尚未探測</span>
+            </div>
+            <div class="adv-row adv-row-last">
+              <span class="adv-key">最後一次 /health</span>
+              <span id="diag-health" class="adv-val tabular">尚未探測</span>
+            </div>
           </div>
         </div>
-      </section>
-    </div>
-  </div>
 
-  <!-- 底部面板式關機確認對話框（div 遮罩實作，不使用 <dialog>） -->
-  <div id="shutdown-sheet-mask" class="sheet-mask hidden">
-    <div class="sheet-panel" role="alertdialog" aria-modal="true" aria-labelledby="sheet-title" aria-describedby="sheet-body">
-      <div class="sheet-head">
-        <h2 id="sheet-title" class="sheet-title">確定要關機？</h2>
-        <p id="sheet-body" class="sheet-body">主機將在 10 秒後關機</p>
-      </div>
-      <div class="sheet-actions">
-        <button id="btn-sheet-cancel" type="button" class="sheet-btn sheet-btn-cancel">取消</button>
-        <button id="btn-sheet-confirm" type="button" class="sheet-btn sheet-btn-confirm">關機</button>
+        <div class="delete-host-wrap">
+          <button id="btn-delete-host" class="delete-host-btn" type="button">刪除此主機</button>
+        </div>
+      </main>
+    </section>
+
+    <!-- ==================== 4. 新增主機 ==================== -->
+    <section id="view-add" class="screen hidden">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <button id="btn-add-back" class="icon-btn back-btn" type="button" aria-label="返回">
+            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="11 6 5 12 11 18"></polyline>
+            </svg>
+          </button>
+          <h1 class="screen-title screen-title-sub">新增主機</h1>
+        </div>
+      </header>
+
+      <main class="screen-body add-body">
+        <button id="btn-add-scan" class="pill-btn pill-btn-accent qr-pill-btn qr-pill-btn-lg" type="button">
+          <svg viewBox="0 0 24 24" class="qr-icon" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3h-3"></path>
+            <path d="M14 20h6"></path>
+          </svg>
+          <span>掃描 QR Code</span>
+        </button>
+
+        <div id="add-error-card" class="error-card hidden">
+          <span id="add-error-text" class="error-card-text"></span>
+          <button id="btn-add-error-close" class="error-card-close" type="button">關閉</button>
+        </div>
+
+        <div class="section-caption">手動輸入</div>
+
+        <div class="panel form-panel">
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="add-name">主機名稱</label>
+              <input id="add-name" class="form-input" type="text" autocomplete="off" spellcheck="false" placeholder="例如：主力機">
+            </div>
+            <div id="add-err-name" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="add-mac">MAC 位址</label>
+              <input id="add-mac" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="AA:BB:CC:DD:EE:FF">
+            </div>
+            <div id="add-err-mac" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row form-row-last">
+            <div class="form-row-main form-row-apikey">
+              <label class="form-label" for="add-apikey">API Key</label>
+              <div class="apikey-controls">
+                <div id="add-apikey-pill" class="apikey-pill apikey-pill-plain">
+                  <span id="add-apikey-masked" class="apikey-masked tabular hidden"></span>
+                  <input id="add-apikey" class="apikey-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="在配對頁面查看">
+                </div>
+                <button id="add-btn-eye" class="mini-icon-btn hidden" type="button" aria-label="切換顯示 API Key">
+                  <svg id="add-eye-open" viewBox="0 0 24 24" class="svg-icon-md" aria-hidden="true">
+                    <path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z"></path>
+                    <circle cx="12" cy="12" r="2.6"></circle>
+                  </svg>
+                  <svg id="add-eye-off" viewBox="0 0 24 24" class="svg-icon-md hidden" aria-hidden="true">
+                    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.2 0-10-7-10-7a18.8 18.8 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A10.5 10.5 0 0 1 12 4c6.2 0 10 8 10 8a18.7 18.7 0 0 1-2.16 3.19"></path>
+                    <line x1="2" y1="2" x2="22" y2="22"></line>
+                  </svg>
+                </button>
+                <button id="add-btn-copy" class="mini-icon-btn hidden" type="button" aria-label="複製 API Key">
+                  <svg id="add-icon-copy" viewBox="0 0 24 24" class="svg-icon-md" aria-hidden="true">
+                    <rect x="9" y="9" width="11" height="11" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <svg id="add-icon-check" viewBox="0 0 24 24" class="svg-icon-md hidden" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="add-err-apikey" class="form-error hidden"></div>
+          </div>
+        </div>
+
+        <div class="panel form-panel">
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="add-fixed-ip">固定 IP（選填）</label>
+              <input id="add-fixed-ip" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="自動偵測">
+            </div>
+            <div id="add-err-fixed-ip" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-row-main">
+              <label class="form-label" for="add-broadcast">廣播位址（選填）</label>
+              <input id="add-broadcast" class="form-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="自動偵測">
+            </div>
+            <div id="add-err-broadcast" class="form-error hidden"></div>
+          </div>
+
+          <div class="form-row form-row-last">
+            <div class="form-row-main">
+              <label class="form-label" for="add-timeout">開機逾時</label>
+              <div class="timeout-wrap">
+                <input id="add-timeout" class="form-input timeout-input tabular" type="number" inputmode="numeric" min="10" max="600" value="90">
+                <span class="timeout-unit">秒</span>
+              </div>
+            </div>
+            <div id="add-err-timeout" class="form-error hidden"></div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="add-footer">
+        <button id="btn-add-submit" class="pill-btn add-submit-btn" type="button" disabled>新增</button>
+      </footer>
+    </section>
+
+    <!-- ==================== 底部面板：切換主機 ==================== -->
+    <div id="sheet-switch-mask" class="sheet-mask hidden">
+      <div class="sheet-panel">
+        <div class="sheet-title">切換主機</div>
+        <div id="sheet-switch-list" class="sheet-switch-list"></div>
       </div>
     </div>
-  </div>
 
+    <!-- ==================== 底部面板：關機確認 ==================== -->
+    <div id="sheet-shutdown-mask" class="sheet-mask hidden">
+      <div class="sheet-panel sheet-confirm-panel">
+        <div class="sheet-title">確定要關機？</div>
+        <p class="sheet-desc">主機將在 10 秒後關機</p>
+        <div class="sheet-actions">
+          <button id="btn-shutdown-cancel" class="sheet-action-btn sheet-btn-cancel" type="button">取消</button>
+          <button id="btn-shutdown-confirm" class="sheet-action-btn sheet-btn-accent" type="button">關機</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 底部面板：刪除確認 ==================== -->
+    <div id="sheet-delete-mask" class="sheet-mask hidden">
+      <div class="sheet-panel sheet-confirm-panel">
+        <div id="sheet-delete-title" class="sheet-title">刪除主機？</div>
+        <p class="sheet-desc">刪除後需要重新掃描 QR Code 才能再次加入</p>
+        <div class="sheet-actions">
+          <button id="btn-delete-cancel" class="sheet-action-btn sheet-btn-cancel" type="button">取消</button>
+          <button id="btn-delete-confirm" class="sheet-action-btn sheet-btn-accent" type="button">刪除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 一次性 Toast 提示 ==================== -->
+    <div id="toast" class="toast hidden"></div>
+
+  </div>
   <script src="app.js"></script>
 </body>
 </html>

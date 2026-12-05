@@ -3,6 +3,7 @@ package com.wol.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wol.app.data.AddOrUpdateHostResult
 import com.wol.app.data.Host
 import com.wol.app.data.SettingsRepository
 import com.wol.app.data.settingsDataStore
@@ -18,6 +19,7 @@ import com.wol.app.state.HostEvent
 import com.wol.app.state.HostMachineState
 import com.wol.app.state.HostStateMachine
 import com.wol.app.state.HostStatus
+import com.wol.app.state.MultiHostStateReducer
 import com.wol.app.wol.MacAddress
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,35 +34,51 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class HostUiState(
-    val host: Host = Host(),
-    val machine: HostMachineState = HostMachineState(),
-    val detectedBroadcast: String = "",
-    val isSettingsOpen: Boolean = false,
+enum class AppScreen {
+    LIST,
+    DETAIL,
+    SETTINGS,
+    ADD_HOST,
+}
+
+data class HostDiagnostics(
     val transitionElapsedSec: Int = 0,
     val wolErrorMessage: String? = null,
     val lastPingText: String = "尚未探測",
     val lastHealthResultText: String = "尚未探測",
+)
+
+data class AppUiState(
+    val hosts: List<Host> = emptyList(),
+    val machines: Map<String, HostMachineState> = emptyMap(),
+    val diagnostics: Map<String, HostDiagnostics> = emptyMap(),
+    val screen: AppScreen = AppScreen.LIST,
+    val selectedHostId: String? = null,
+    val detectedBroadcast: String = "",
+    val toastMessage: String? = null,
+    val toastSeq: Long = 0L,
     val isLoaded: Boolean = false,
 ) {
-    val effectiveBroadcast: String
-        get() = host.broadcastOverride.trim()
+    fun hostById(hostId: String?): Host? = hosts.firstOrNull { it.id == hostId }
+
+    fun machineFor(hostId: String): HostMachineState = machines[hostId] ?: HostMachineState()
+
+    fun diagnosticsFor(hostId: String): HostDiagnostics = diagnostics[hostId] ?: HostDiagnostics()
+
+    fun effectiveBroadcastFor(host: Host): String =
+        host.broadcastOverride.trim()
             .ifEmpty { detectedBroadcast.ifEmpty { NetworkMath.DEFAULT_BROADCAST_FALLBACK } }
 
-    val isHostConfigured: Boolean
-        get() = MacAddress.isValid(host.mac)
+    fun resolvedIpDisplayFor(host: Host): String {
+        val fixed = host.fixedIp.trim()
+        if (fixed.isNotEmpty()) return fixed
+        val ip = machineFor(host.id).resolvedIp ?: host.cachedIp
+        return ip ?: "尚未解析"
+    }
 
-    val resolvedIpDisplay: String
-        get() {
-            val fixed = host.fixedIp.trim()
-            if (fixed.isNotEmpty()) return "$fixed（固定 IP）"
-            val ip = machine.resolvedIp ?: host.cachedIp
-            return ip ?: "尚未解析"
-        }
-
-    val activeTargetIp: String?
-        get() = host.fixedIp.trim().takeIf { NetworkMath.isValidIpv4(it) }
-            ?: machine.resolvedIp?.takeIf { NetworkMath.isValidIpv4(it) }
+    fun activeTargetIpFor(host: Host): String? =
+        host.fixedIp.trim().takeIf { NetworkMath.isValidIpv4(it) }
+            ?: machineFor(host.id).resolvedIp?.takeIf { NetworkMath.isValidIpv4(it) }
             ?: host.cachedIp?.takeIf { NetworkMath.isValidIpv4(it) }
 }
 
@@ -79,56 +97,110 @@ class HostViewModel(
     private val settingsRepository = SettingsRepository(application.settingsDataStore)
     private val networkClient: HostNetworkClient = AndroidHostNetworkClient(application)
 
-    private val _uiState = MutableStateFlow(HostUiState())
-    val uiState: StateFlow<HostUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(AppUiState())
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
-    private val _metricsState = MutableStateFlow(MetricsUiPayload())
-    val metricsState: StateFlow<MetricsUiPayload> = _metricsState.asStateFlow()
+    private val _metricsState = MutableStateFlow<Map<String, MetricsUiPayload>>(emptyMap())
+    val metricsState: StateFlow<Map<String, MetricsUiPayload>> = _metricsState.asStateFlow()
 
-    private var pollingJob: Job? = null
-    private var metricsPollingJob: Job? = null
+    private val healthPollingJobs = mutableMapOf<String, Job>()
+    private val metricsPollingJobs = mutableMapOf<String, Pair<Long, Job>>() // hostId -> (intervalMs, Job)
     private var tickerJob: Job? = null
-    private var lastConfigSignature: Pair<String?, String>? = null
+    private val lastConfigSignatures = mutableMapOf<String, Pair<String?, String>>()
     private var isInForeground: Boolean = false
     private var metricsSeq: Long = 0L
+    private var toastSeq: Long = 0L
+    private var initialRouteApplied: Boolean = false
 
     init {
         refreshDetectedBroadcast()
-        observeSettings()
+        viewModelScope.launch {
+            settingsRepository.ensureMigrated()
+            observeSettings()
+        }
         startTicker()
-        restartPolling(immediate = true)
     }
 
     fun setForeground(foreground: Boolean) {
         if (isInForeground == foreground) return
         isInForeground = foreground
-        syncMetricsPolling()
+        if (foreground) {
+            refreshDetectedBroadcast()
+            syncHealthPolling(immediate = true)
+            syncMetricsPolling()
+        } else {
+            stopAllPolling()
+        }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
-            settingsRepository.primaryHostFlow.collect { host ->
-                val signature = MacAddress.normalizeOrNull(host.mac) to host.fixedIp.trim()
-                val configChanged = lastConfigSignature != null && signature != lastConfigSignature
-                lastConfigSignature = signature
+            settingsRepository.hostsFlow.collect { hosts ->
+                val hostIds = hosts.map { it.id }
+                val changedIds = mutableSetOf<String>()
+
+                for (host in hosts) {
+                    val sig = MacAddress.normalizeOrNull(host.mac) to host.fixedIp.trim()
+                    val prev = lastConfigSignatures[host.id]
+                    if (prev != null && prev != sig) {
+                        changedIds.add(host.id)
+                    }
+                    lastConfigSignatures[host.id] = sig
+                }
+                lastConfigSignatures.keys.retainAll(hostIds.toSet())
 
                 _uiState.update { current ->
-                    val nextMachine = if (configChanged) {
-                        HostStateMachine.reduce(current.machine, HostEvent.HostConfigChanged)
-                    } else {
-                        current.machine
+                    var nextMachines = MultiHostStateReducer.syncHosts(current.machines, hostIds)
+                    for (id in changedIds) {
+                        nextMachines = MultiHostStateReducer.reduce(nextMachines, id, HostEvent.HostConfigChanged)
                     }
+
+                    val nextDiag = LinkedHashMap<String, HostDiagnostics>(hosts.size)
+                    for (id in hostIds) {
+                        nextDiag[id] = if (id in changedIds) HostDiagnostics() else (current.diagnostics[id] ?: HostDiagnostics())
+                    }
+
+                    var nextScreen = current.screen
+                    var nextSelected = current.selectedHostId
+                    if (!initialRouteApplied) {
+                        initialRouteApplied = true
+                        if (hosts.size == 1) {
+                            nextScreen = AppScreen.DETAIL
+                            nextSelected = hosts[0].id
+                        } else {
+                            nextScreen = AppScreen.LIST
+                            nextSelected = hosts.firstOrNull()?.id
+                        }
+                    } else {
+                        if (nextSelected != null && hosts.none { it.id == nextSelected }) {
+                            nextSelected = hosts.firstOrNull()?.id
+                            if (nextScreen == AppScreen.DETAIL || nextScreen == AppScreen.SETTINGS) {
+                                nextScreen = if (hosts.size == 1) AppScreen.DETAIL else AppScreen.LIST
+                            }
+                        }
+                        if (hosts.isEmpty() && nextScreen != AppScreen.ADD_HOST) {
+                            nextScreen = AppScreen.LIST
+                            nextSelected = null
+                        }
+                    }
+
                     current.copy(
-                        host = host,
-                        machine = nextMachine,
+                        hosts = hosts,
+                        machines = nextMachines,
+                        diagnostics = nextDiag,
+                        screen = nextScreen,
+                        selectedHostId = nextSelected,
                         isLoaded = true,
                     )
                 }
 
-                if (configChanged) {
-                    restartPolling(immediate = true)
+                // Prune stale metrics entries for deleted hosts
+                _metricsState.update { map -> map.filterKeys { it in hostIds } }
+
+                if (isInForeground) {
+                    syncHealthPolling(immediate = changedIds.isNotEmpty())
+                    syncMetricsPolling()
                 }
-                syncMetricsPolling()
             }
         }
     }
@@ -138,16 +210,81 @@ class HostViewModel(
         _uiState.update { it.copy(detectedBroadcast = detected) }
     }
 
-    fun openSettings() {
+    fun selectHost(hostId: String) {
+        if (_uiState.value.hostById(hostId) == null) return
+        _uiState.update {
+            it.copy(
+                selectedHostId = hostId,
+                screen = AppScreen.DETAIL,
+            )
+        }
+        syncMetricsPolling()
+    }
+
+    fun openList() {
+        if (_uiState.value.hosts.size == 1) {
+            _uiState.update {
+                it.copy(
+                    screen = AppScreen.DETAIL,
+                    selectedHostId = it.hosts[0].id,
+                )
+            }
+        } else {
+            _uiState.update { it.copy(screen = AppScreen.LIST) }
+        }
+        syncMetricsPolling()
+    }
+
+    fun openSettings(hostId: String) {
+        if (_uiState.value.hostById(hostId) == null) return
         refreshDetectedBroadcast()
-        _uiState.update { it.copy(isSettingsOpen = true) }
+        _uiState.update {
+            it.copy(
+                selectedHostId = hostId,
+                screen = AppScreen.SETTINGS,
+            )
+        }
+        syncMetricsPolling()
     }
 
-    fun closeSettings() {
-        _uiState.update { it.copy(isSettingsOpen = false) }
+    fun openAddHost() {
+        refreshDetectedBroadcast()
+        _uiState.update { it.copy(screen = AppScreen.ADD_HOST) }
+        syncMetricsPolling()
     }
 
-    fun saveHostSettings(
+    /**
+     * Handles back navigation across screens; returns true if consumed internally.
+     */
+    fun navigateBack(): Boolean {
+        val snap = _uiState.value
+        return when (snap.screen) {
+            AppScreen.SETTINGS -> {
+                _uiState.update { it.copy(screen = AppScreen.DETAIL) }
+                syncMetricsPolling()
+                true
+            }
+            AppScreen.ADD_HOST -> {
+                val targetScreen = if (snap.hosts.size == 1) AppScreen.DETAIL else AppScreen.LIST
+                val targetId = if (snap.hosts.size == 1) snap.hosts[0].id else snap.selectedHostId
+                _uiState.update { it.copy(screen = targetScreen, selectedHostId = targetId) }
+                syncMetricsPolling()
+                true
+            }
+            AppScreen.DETAIL -> {
+                if (snap.hosts.size >= 2) {
+                    _uiState.update { it.copy(screen = AppScreen.LIST) }
+                    syncMetricsPolling()
+                    true
+                } else {
+                    false
+                }
+            }
+            AppScreen.LIST -> false
+        }
+    }
+
+    fun addHost(
         name: String,
         mac: String,
         fixedIp: String,
@@ -155,49 +292,140 @@ class HostViewModel(
         apiKey: String,
         bootTimeoutSec: Int,
     ) {
-        val currentHost = _uiState.value.host
-        val normalizedMac = MacAddress.normalize(mac)
-        val macChanged = MacAddress.normalizeOrNull(currentHost.mac) != normalizedMac
-        val trimmedFixedIp = fixedIp.trim()
+        if (!MacAddress.isValid(mac)) return
+        val draft = Host(
+            name = name.trim().ifEmpty { "Windows 主機" },
+            mac = MacAddress.normalize(mac),
+            fixedIp = fixedIp.trim(),
+            broadcastOverride = broadcastOverride.trim(),
+            apiKey = apiKey.trim(),
+            bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
+        )
+        viewModelScope.launch {
+            when (val res = settingsRepository.addOrUpdateByMac(draft)) {
+                is AddOrUpdateHostResult.UpdatedExisting -> {
+                    _uiState.update {
+                        it.copy(
+                            selectedHostId = res.host.id,
+                            screen = AppScreen.DETAIL,
+                            toastMessage = "已更新：${res.host.name}",
+                            toastSeq = ++toastSeq,
+                        )
+                    }
+                    restartHostHealthPolling(res.host.id, immediate = true)
+                    syncMetricsPolling()
+                }
+                is AddOrUpdateHostResult.Added -> {
+                    val goDetail = res.allHosts.size == 1
+                    _uiState.update {
+                        it.copy(
+                            selectedHostId = res.host.id,
+                            screen = if (goDetail) AppScreen.DETAIL else AppScreen.LIST,
+                        )
+                    }
+                    restartHostHealthPolling(res.host.id, immediate = true)
+                    syncMetricsPolling()
+                }
+            }
+        }
+    }
+
+    fun saveHostSettings(
+        hostId: String,
+        name: String,
+        mac: String,
+        fixedIp: String,
+        broadcastOverride: String,
+        apiKey: String,
+        bootTimeoutSec: Int,
+    ) {
+        val currentHost = _uiState.value.hostById(hostId) ?: return
+        if (!MacAddress.isValid(mac)) return
         val updated = currentHost.copy(
             name = name.trim().ifEmpty { "Windows 主機" },
-            mac = normalizedMac,
-            fixedIp = trimmedFixedIp,
+            mac = MacAddress.normalize(mac),
+            fixedIp = fixedIp.trim(),
             broadcastOverride = broadcastOverride.trim(),
             apiKey = apiKey.trim(),
             token = "",
             bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
-            cachedIp = if (macChanged) null else currentHost.cachedIp,
         )
-
         viewModelScope.launch {
-            settingsRepository.savePrimaryHost(updated)
-            _uiState.update { it.copy(isSettingsOpen = false, wolErrorMessage = null) }
-            restartPolling(immediate = true)
+            settingsRepository.updateHost(updated)
+            _uiState.update { current ->
+                current.copy(
+                    screen = AppScreen.DETAIL,
+                    selectedHostId = hostId,
+                    diagnostics = current.diagnostics + (hostId to current.diagnosticsFor(hostId).copy(wolErrorMessage = null)),
+                )
+            }
+            restartHostHealthPolling(hostId, immediate = true)
+            syncMetricsPolling()
         }
     }
 
-    fun onPowerButtonPressed() {
-        val snapshot = _uiState.value
-        if (snapshot.machine.status != HostStatus.OFF) return
+    fun deleteHost(hostId: String) {
+        viewModelScope.launch {
+            healthPollingJobs.remove(hostId)?.cancel()
+            metricsPollingJobs.remove(hostId)?.second?.cancel()
+            val remaining = settingsRepository.deleteHost(hostId)
+            _uiState.update { current ->
+                val nextScreen = if (remaining.size == 1) AppScreen.DETAIL else AppScreen.LIST
+                val nextSelected = remaining.firstOrNull()?.id
+                current.copy(
+                    screen = nextScreen,
+                    selectedHostId = nextSelected,
+                )
+            }
+            syncMetricsPolling()
+        }
+    }
 
-        if (!MacAddress.isValid(snapshot.host.mac)) {
-            _uiState.update { it.copy(wolErrorMessage = "請先設定有效的主機 MAC 位址") }
+    fun dismissError(hostId: String) {
+        _uiState.update { current ->
+            current.copy(
+                machines = MultiHostStateReducer.reduce(current.machines, hostId, HostEvent.ClearError),
+                diagnostics = current.diagnostics + (
+                    hostId to current.diagnosticsFor(hostId).copy(wolErrorMessage = null)
+                    ),
+            )
+        }
+    }
+
+    fun onPowerButtonPressed(hostId: String) {
+        val snapshot = _uiState.value
+        val host = snapshot.hostById(hostId) ?: return
+        val machine = snapshot.machineFor(hostId)
+        if (machine.status != HostStatus.OFF) return
+
+        if (!MacAddress.isValid(host.mac)) {
+            _uiState.update { current ->
+                current.copy(
+                    diagnostics = current.diagnostics + (
+                        hostId to current.diagnosticsFor(hostId).copy(wolErrorMessage = "請先設定有效的主機 MAC 位址")
+                        ),
+                )
+            }
             return
         }
 
         val now = System.currentTimeMillis()
         refreshDetectedBroadcast()
-        val broadcast = _uiState.value.effectiveBroadcast
+        val broadcast = _uiState.value.effectiveBroadcastFor(host)
 
         _uiState.update { current ->
             current.copy(
-                machine = HostStateMachine.reduce(
-                    current.machine,
+                machines = MultiHostStateReducer.reduce(
+                    current.machines,
+                    hostId,
                     HostEvent.PowerButtonPressed(nowMs = now),
                 ),
-                transitionElapsedSec = 0,
-                wolErrorMessage = null,
+                diagnostics = current.diagnostics + (
+                    hostId to current.diagnosticsFor(hostId).copy(
+                        transitionElapsedSec = 0,
+                        wolErrorMessage = null,
+                    )
+                    ),
             )
         }
         syncMetricsPolling()
@@ -205,29 +433,37 @@ class HostViewModel(
         viewModelScope.launch {
             runCatching {
                 networkClient.sendMagicPacket(
-                    mac = snapshot.host.mac,
+                    mac = host.mac,
                     broadcastAddress = broadcast,
                 )
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(wolErrorMessage = "WOL 送出失敗：${err.message ?: "請檢查 Wi-Fi 連線"}")
+                _uiState.update { current ->
+                    current.copy(
+                        diagnostics = current.diagnostics + (
+                            hostId to current.diagnosticsFor(hostId).copy(
+                                wolErrorMessage = "WOL 送出失敗：${err.message ?: "請檢查 Wi-Fi 連線"}",
+                            )
+                            ),
+                    )
                 }
             }
         }
 
-        restartPolling(immediate = false)
+        restartHostHealthPolling(hostId, immediate = false)
     }
 
-    fun onConfirmShutdown() {
+    fun onConfirmShutdown(hostId: String) {
         val snapshot = _uiState.value
-        if (snapshot.machine.status != HostStatus.ONLINE) return
+        val host = snapshot.hostById(hostId) ?: return
+        if (snapshot.machineFor(hostId).status != HostStatus.ONLINE) return
 
-        val targetIp = snapshot.activeTargetIp.orEmpty()
+        val targetIp = snapshot.activeTargetIpFor(host).orEmpty()
         if (!NetworkMath.isValidIpv4(targetIp)) {
             _uiState.update { current ->
                 current.copy(
-                    machine = HostStateMachine.reduce(
-                        current.machine,
+                    machines = MultiHostStateReducer.reduce(
+                        current.machines,
+                        hostId,
                         HostEvent.ShutdownRequestFailed("無法取得主機 IP"),
                     ),
                 )
@@ -236,28 +472,34 @@ class HostViewModel(
         }
 
         viewModelScope.launch {
-            when (val result = networkClient.requestShutdown(targetIp, snapshot.host.effectiveApiKey)) {
+            when (val result = networkClient.requestShutdown(targetIp, host.effectiveApiKey)) {
                 ShutdownResult.Accepted -> {
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
                         current.copy(
-                            machine = HostStateMachine.reduce(
-                                current.machine,
+                            machines = MultiHostStateReducer.reduce(
+                                current.machines,
+                                hostId,
                                 HostEvent.ShutdownRequested(nowMs = now),
                             ),
-                            transitionElapsedSec = 0,
-                            wolErrorMessage = null,
+                            diagnostics = current.diagnostics + (
+                                hostId to current.diagnosticsFor(hostId).copy(
+                                    transitionElapsedSec = 0,
+                                    wolErrorMessage = null,
+                                )
+                                ),
                         )
                     }
                     syncMetricsPolling()
-                    restartPolling(immediate = false)
+                    restartHostHealthPolling(hostId, immediate = false)
                 }
 
                 ShutdownResult.Unauthorized -> {
                     _uiState.update { current ->
                         current.copy(
-                            machine = HostStateMachine.reduce(
-                                current.machine,
+                            machines = MultiHostStateReducer.reduce(
+                                current.machines,
+                                hostId,
                                 HostEvent.ShutdownRequestFailed("API Key 錯誤"),
                             ),
                         )
@@ -267,8 +509,9 @@ class HostViewModel(
                 is ShutdownResult.Failure -> {
                     _uiState.update { current ->
                         current.copy(
-                            machine = HostStateMachine.reduce(
-                                current.machine,
+                            machines = MultiHostStateReducer.reduce(
+                                current.machines,
+                                hostId,
                                 HostEvent.ShutdownRequestFailed("連線失敗：${result.reason}"),
                             ),
                         )
@@ -284,57 +527,105 @@ class HostViewModel(
             while (isActive) {
                 delay(TICKER_INTERVAL_MS)
                 val now = System.currentTimeMillis()
-                var statusChanged = false
+                var anyStatusChanged = false
                 _uiState.update { current ->
-                    val status = current.machine.status
-                    if (status == HostStatus.BOOTING || status == HostStatus.SHUTTING_DOWN) {
-                        val nextMachine = HostStateMachine.reduce(
-                            current.machine,
-                            HostEvent.TimeoutTick(
-                                nowMs = now,
-                                bootTimeoutSec = current.host.bootTimeoutSec,
-                                shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
-                            ),
-                        )
-                        if (nextMachine.status != status) {
-                            statusChanged = true
-                        }
-                        val startedAt = nextMachine.transitionStartedAtMs ?: now
-                        val elapsed = ((now - startedAt) / 1_000L).toInt().coerceAtLeast(0)
-                        current.copy(
-                            machine = nextMachine,
-                            transitionElapsedSec = if (
-                                nextMachine.status == HostStatus.BOOTING ||
-                                nextMachine.status == HostStatus.SHUTTING_DOWN
+                    var nextMachines = current.machines
+                    var nextDiag = current.diagnostics
+                    var mutated = false
+
+                    for (host in current.hosts) {
+                        val m = nextMachines[host.id] ?: continue
+                        if (m.status == HostStatus.BOOTING || m.status == HostStatus.SHUTTING_DOWN) {
+                            val updated = HostStateMachine.reduce(
+                                m,
+                                HostEvent.TimeoutTick(
+                                    nowMs = now,
+                                    bootTimeoutSec = host.bootTimeoutSec,
+                                    shutdownTimeoutSec = HostStateMachine.DEFAULT_SHUTDOWN_TIMEOUT_SEC,
+                                ),
+                            )
+                            if (updated.status != m.status) {
+                                anyStatusChanged = true
+                            }
+                            val startedAt = updated.transitionStartedAtMs ?: now
+                            val elapsed = if (
+                                updated.status == HostStatus.BOOTING ||
+                                updated.status == HostStatus.SHUTTING_DOWN
                             ) {
-                                elapsed
+                                ((now - startedAt) / 1_000L).toInt().coerceAtLeast(0)
                             } else {
                                 0
-                            },
-                        )
-                    } else {
-                        current
+                            }
+                            if (updated != m) {
+                                nextMachines = nextMachines + (host.id to updated)
+                                mutated = true
+                            }
+                            val prevDiag = nextDiag[host.id] ?: HostDiagnostics()
+                            if (prevDiag.transitionElapsedSec != elapsed) {
+                                nextDiag = nextDiag + (host.id to prevDiag.copy(transitionElapsedSec = elapsed))
+                                mutated = true
+                            }
+                        }
                     }
+
+                    if (mutated) current.copy(machines = nextMachines, diagnostics = nextDiag) else current
                 }
-                if (statusChanged) {
+                if (anyStatusChanged && isInForeground) {
                     syncMetricsPolling()
                 }
             }
         }
     }
 
-    private fun restartPolling(immediate: Boolean) {
-        pollingJob?.cancel()
-        pollingJob = viewModelScope.launch {
+    private fun stopAllPolling() {
+        for (job in healthPollingJobs.values) {
+            job.cancel()
+        }
+        healthPollingJobs.clear()
+        for ((_, job) in metricsPollingJobs.values) {
+            job.cancel()
+        }
+        metricsPollingJobs.clear()
+    }
+
+    private fun syncHealthPolling(immediate: Boolean) {
+        if (!isInForeground) {
+            stopAllPolling()
+            return
+        }
+        val configuredIds = _uiState.value.hosts
+            .filter { MacAddress.isValid(it.mac) }
+            .map { it.id }
+            .toSet()
+
+        val stale = healthPollingJobs.keys - configuredIds
+        for (id in stale) {
+            healthPollingJobs.remove(id)?.cancel()
+        }
+
+        for (id in configuredIds) {
+            val existing = healthPollingJobs[id]
+            if (existing == null || !existing.isActive || immediate) {
+                restartHostHealthPolling(id, immediate = immediate)
+            }
+        }
+    }
+
+    private fun restartHostHealthPolling(hostId: String, immediate: Boolean) {
+        healthPollingJobs.remove(hostId)?.cancel()
+        if (!isInForeground) return
+
+        healthPollingJobs[hostId] = viewModelScope.launch {
             if (!immediate) {
                 delay(HostStateMachine.POLL_INTERVAL_MS)
             }
-            while (isActive) {
-                val snapshot = _uiState.value
-                if (snapshot.isLoaded && snapshot.isHostConfigured) {
-                    val outcome = pollAgentHealth(snapshot.host)
+            while (isActive && isInForeground) {
+                val host = _uiState.value.hostById(hostId) ?: break
+                if (MacAddress.isValid(host.mac)) {
+                    val outcome = pollAgentHealth(host)
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
+                        val curHost = current.hostById(hostId) ?: return@update current
                         val event = when {
                             outcome.onlineIp != null -> HostEvent.HealthSucceeded(
                                 ip = outcome.onlineIp,
@@ -348,23 +639,28 @@ class HostViewModel(
                             )
                             else -> HostEvent.HealthFailed(
                                 nowMs = now,
-                                bootTimeoutSec = current.host.bootTimeoutSec,
+                                bootTimeoutSec = curHost.bootTimeoutSec,
                             )
                         }
-                        val nextMachine = HostStateMachine.reduce(current.machine, event)
-                        current.copy(
-                            machine = nextMachine,
+                        val nextMachines = MultiHostStateReducer.reduce(current.machines, hostId, event)
+                        val nextStatus = nextMachines[hostId]?.status ?: HostStatus.OFF
+                        val prevDiag = current.diagnosticsFor(hostId)
+                        val nextDiag = prevDiag.copy(
                             lastPingText = outcome.pingSummary?.let { formatTimestamped(now, it) }
-                                ?: current.lastPingText,
+                                ?: prevDiag.lastPingText,
                             lastHealthResultText = formatTimestamped(now, outcome.summary),
                             wolErrorMessage = if (
-                                nextMachine.status == HostStatus.ONLINE ||
-                                nextMachine.status == HostStatus.WAITING_LOGIN
+                                nextStatus == HostStatus.ONLINE ||
+                                nextStatus == HostStatus.WAITING_LOGIN
                             ) {
                                 null
                             } else {
-                                current.wolErrorMessage
+                                prevDiag.wolErrorMessage
                             },
+                        )
+                        current.copy(
+                            machines = nextMachines,
+                            diagnostics = current.diagnostics + (hostId to nextDiag),
                         )
                     }
                     syncMetricsPolling()
@@ -375,71 +671,102 @@ class HostViewModel(
     }
 
     /**
-     * Polls GET /metrics every 2 seconds ONLY while status == ONLINE and Activity is in foreground.
-     * Failures never alter the power state machine.
+     * Metrics polling policy:
+     * - Background: stop all.
+     * - DETAIL screen: poll ONLY selected ONLINE host every 2 seconds.
+     * - LIST screen: poll each ONLINE host every 5 seconds (for CPU ring).
+     * - SETTINGS / ADD_HOST: stop metrics polling.
      */
     private fun syncMetricsPolling() {
-        val shouldPoll = isInForeground && _uiState.value.machine.status == HostStatus.ONLINE
-        if (!shouldPoll) {
-            metricsPollingJob?.cancel()
-            metricsPollingJob = null
-            if (_uiState.value.machine.status != HostStatus.ONLINE && _metricsState.value.state != "idle") {
-                _metricsState.value = MetricsUiPayload(
-                    state = "idle",
-                    message = null,
-                    data = null,
-                    seq = ++metricsSeq,
-                )
-            }
-            return
-        }
+        val snap = _uiState.value
+        val desired = mutableMapOf<String, Long>() // hostId -> intervalMs
 
-        if (metricsPollingJob?.isActive == true) {
-            return
-        }
-
-        metricsPollingJob = viewModelScope.launch {
-            while (isActive && isInForeground && _uiState.value.machine.status == HostStatus.ONLINE) {
-                val snapshot = _uiState.value
-                val ip = snapshot.activeTargetIp
-                if (ip != null) {
-                    val nextPayload = when (val res = networkClient.fetchMetrics(ip, snapshot.host.effectiveApiKey)) {
-                        is MetricsFetchResult.Success -> MetricsUiPayload(
-                            state = "ok",
-                            message = null,
-                            data = res.payload,
-                            seq = ++metricsSeq,
-                        )
-                        MetricsFetchResult.Unauthorized -> MetricsUiPayload(
-                            state = "unauthorized",
-                            message = "API Key 錯誤",
-                            data = null,
-                            seq = ++metricsSeq,
-                        )
-                        is MetricsFetchResult.Failure -> MetricsUiPayload(
-                            state = "unavailable",
-                            message = "暫無資料",
-                            data = null,
-                            seq = ++metricsSeq,
-                        )
-                    }
-                    // Guard against emitting after leaving ONLINE or entering background
-                    if (isInForeground && _uiState.value.machine.status == HostStatus.ONLINE) {
-                        _metricsState.value = nextPayload
+        if (isInForeground) {
+            when (snap.screen) {
+                AppScreen.DETAIL -> {
+                    val selId = snap.selectedHostId
+                    if (selId != null && snap.machineFor(selId).status == HostStatus.ONLINE) {
+                        desired[selId] = DETAIL_METRICS_INTERVAL_MS
                     }
                 }
-                delay(METRICS_POLL_INTERVAL_MS)
+                AppScreen.LIST -> {
+                    for (host in snap.hosts) {
+                        if (snap.machineFor(host.id).status == HostStatus.ONLINE) {
+                            desired[host.id] = LIST_METRICS_INTERVAL_MS
+                        }
+                    }
+                }
+                AppScreen.SETTINGS, AppScreen.ADD_HOST -> {
+                    // No metrics polling while editing settings or adding host
+                }
             }
+        }
+
+        // Cancel jobs that are no longer needed or changed interval
+        for (id in metricsPollingJobs.keys.toList()) {
+            val wantInterval = desired[id]
+            val existing = metricsPollingJobs[id]
+            if (wantInterval == null || existing == null || existing.first != wantInterval || !existing.second.isActive) {
+                metricsPollingJobs.remove(id)?.second?.cancel()
+            }
+        }
+
+        // Reset metrics to idle for hosts that left ONLINE
+        _metricsState.update { current ->
+            var next = current
+            for (host in snap.hosts) {
+                val status = snap.machineFor(host.id).status
+                if (status != HostStatus.ONLINE && status != HostStatus.SHUTTING_DOWN) {
+                    val prev = next[host.id]
+                    if (prev != null && prev.state != "idle") {
+                        next = next + (host.id to MetricsUiPayload(state = "idle", seq = ++metricsSeq))
+                    }
+                }
+            }
+            next
+        }
+
+        // Launch missing desired jobs
+        for ((hostId, intervalMs) in desired) {
+            if (metricsPollingJobs[hostId]?.second?.isActive == true) continue
+            val job = viewModelScope.launch {
+                while (isActive && isInForeground) {
+                    val curSnap = _uiState.value
+                    val curHost = curSnap.hostById(hostId) ?: break
+                    if (curSnap.machineFor(hostId).status != HostStatus.ONLINE) break
+                    val ip = curSnap.activeTargetIpFor(curHost)
+                    if (ip != null) {
+                        val payload = when (val res = networkClient.fetchMetrics(ip, curHost.effectiveApiKey)) {
+                            is MetricsFetchResult.Success -> MetricsUiPayload(
+                                state = "ok",
+                                message = null,
+                                data = res.payload,
+                                seq = ++metricsSeq,
+                            )
+                            MetricsFetchResult.Unauthorized -> MetricsUiPayload(
+                                state = "unauthorized",
+                                message = "API Key 錯誤",
+                                data = null,
+                                seq = ++metricsSeq,
+                            )
+                            is MetricsFetchResult.Failure -> MetricsUiPayload(
+                                state = "unavailable",
+                                message = "暫無資料",
+                                data = null,
+                                seq = ++metricsSeq,
+                            )
+                        }
+                        if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
+                            _metricsState.update { it + (hostId to payload) }
+                        }
+                    }
+                    delay(intervalMs)
+                }
+            }
+            metricsPollingJobs[hostId] = intervalMs to job
         }
     }
 
-    /**
-     * IP lookup & /health check order:
-     * 1. Fixed IP (if configured): query /health directly; never run ARP scan.
-     * 2. Cached IP: query /health; on MAC mismatch clear cache and re-resolve via ARP.
-     * 3. ARP lookup (only on cache miss, connection failure, or MAC mismatch):
-     *    reads /proc/net/arp first, scans subnet at most once every 60s if missing, then verifies via /health.
-     */
     private suspend fun pollAgentHealth(host: Host): HealthPollOutcome {
         val fixedIp = host.fixedIp.trim()
         if (NetworkMath.isValidIpv4(fixedIp)) {
@@ -535,6 +862,7 @@ class HostViewModel(
 
     companion object {
         private const val TICKER_INTERVAL_MS = 1_000L
-        private const val METRICS_POLL_INTERVAL_MS = 2_000L
+        private const val DETAIL_METRICS_INTERVAL_MS = 2_000L
+        private const val LIST_METRICS_INTERVAL_MS = 5_000L
     }
 }

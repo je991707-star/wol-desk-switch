@@ -27,19 +27,22 @@
 
 ---
 
-## 2. 手機畫面（淺色介面，四種狀態自動切換）
+## 2. 手機畫面（直向淺色介面，支援多台主機與五種狀態）
 
-整體採淺暖灰白配色（避免舊 LCD 螢幕在深色背景出現老化亮點），主畫面右上角直接提供「設定」按鈕：
+整體鎖定直向（`portrait`）並採淺暖紙白（`#EFEDE7`）與暖石圓角面板（`#E4E2DB`）設計（避免舊 LCD 螢幕在深色背景出現老化亮點）：
+
+- **主機列表（首頁）**：0 台主機顯示空狀態與「新增主機」按鈕；只有 1 台主機時直接進入該主機詳細畫面；2 台以上以 2 欄正方形面板呈現每台主機狀態（右上依狀態顯示進入箭頭／橘色電源鍵／停用按鈕，左下顯示 CPU 圓環／開機分段環／「—」），錯誤卡片跨兩欄顯示於出錯列下方並於 5 秒後自動消失。
+- **主機詳細畫面**：2 台以上於頁首提供返回列表與「切換主機」底部面板；右上齒輪進入該主機設定頁。頁首與底部固定、中間可捲動。
 
 | 主機狀態 | 判斷方式（由 `/health` 與 ICMPv4 ping 驅動） | 畫面與行為 |
 |---|---|---|
-| **關機（OFF）** | 連續 3 次 `/health` 與 ping 皆失敗（或初始尚未連線） | 中央圓形按鈕 **「開機」**；單擊震動並送出 WOL Magic Packet |
-| **開機中（BOOTING）** | 按下開機後 120 秒內，`/health` 與 ping 皆尚未成功 | 中央圓形按鈕 **「開機中」**＋16 段進度環與經過時間；超過 120 秒回到 OFF 並顯示「開機失敗」 |
-| **等待登入（WAITING_LOGIN）** | `/health` 失敗但 ICMPv4 ping 成功（Windows 已開機停在登入畫面，系統匣程式尚未啟動） | 中央灰色圓形按鈕 **「等待登入」**與說明文字；登入 Windows 啟動 Agent 後自動切換至 ONLINE |
-| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **效能監控儀表板**（CPU／GPU 百分比與 20 格分段式長條、記憶體、顯示記憶體、各固定磁碟、網路下載／上傳、開機時間），附 **「長按關機」**（長按 2 秒＋底部確認面板）；直向／橫向皆免捲動 |
-| **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | 儀表板變淡與紅燈閃爍；連續 3 次 `/health` 與 ping 皆失敗回到 OFF；超過 120 秒仍回應則回到 ONLINE／WAITING_LOGIN 並顯示「關機失敗」 |
+| **關機（OFF）** | 連續 3 次 `/health` 與 ping 皆失敗（或初始尚未連線） | 中央圓形橘框電源鍵；單擊震動並送出 WOL Magic Packet |
+| **開機中（BOOTING）** | 按下開機後於開機逾時（預設 90 秒）內，`/health` 與 ping 皆尚未成功 | 中央灰色電源鍵＋16 段進度環，底部狀態列綠燈閃爍並顯示經過時間；逾時回到 OFF 並顯示「開機失敗」 |
+| **等待登入（WAITING_LOGIN）** | `/health` 失敗但 ICMPv4 ping 成功（Windows 已開機停在登入畫面，系統匣程式尚未啟動） | 中央灰色停用電源鍵與「登入 Windows 後可監控與關機」提示；登入啟動 Agent 後自動切換至 ONLINE |
+| **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **效能監控面板**（CPU／GPU 百分比與 20 格分段式長條、記憶體、顯示記憶體、各固定磁碟、網路下載／上傳、開機時間），底部固定 **「長按關機」**（長按 2 秒填滿進度＋底部確認面板） |
+| **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | 監控面板降透明度、按鈕停用顯示「關機中…」且紅燈閃爍；連續 3 次 `/health` 與 ping 皆失敗回到 OFF；逾時仍回應則回到 ONLINE／WAITING_LOGIN 並顯示「關機失敗」 |
 
-- `/metrics` 僅在 `ONLINE` 且 Activity 位於前景（`onStart`～`onStop`）時每 2 秒抓取一次；`/metrics` 失敗或 401 **絕不影響開關機狀態機**（401 顯示「API Key 錯誤」，其餘失敗顯示「暫無資料」）。
+- `/metrics` 採分流輪詢：詳細畫面時僅對目前顯示且 `ONLINE` 的主機每 2 秒抓取一次；主機列表時對所有 `ONLINE` 主機每 5 秒抓取一次（僅供面板 CPU 圓環）；設定／新增頁與 App 進入背景（`onStop`）時全部停止。`/metrics` 失敗或 401 **絕不影響開關機狀態機**。
 
 ---
 
@@ -82,25 +85,25 @@
 
 | 項目 | 選擇 |
 |---|---|
-| 語言／UI | Kotlin + WebView（本地淺色 HTML + Flexbox CSS + ES5 JS + 原生 Canvas 2D，無 CSS Grid／CSS 變數／外部 CDN） |
+| 語言／UI | Kotlin + WebView（直向鎖定、本地暖紙白 HTML + 純 Flexbox CSS + ES5 JS + Inline SVG，不使用 CSS Grid／flex `gap`／`aspect-ratio`／外部 CDN） |
 | QR Code 掃描 | `zxing-android-embedded`（純離線，不依賴 Google Play Services） |
 | 網路 | 標準函式庫 `DatagramSocket`（WOL／ARP 掃描）與 `HttpURLConnection`（`/health`、`/metrics`、`/power/shutdown`） |
 | JSON | kotlinx.serialization |
-| 設定儲存 | DataStore（`List<Host>`：主機名稱、MAC、固定 IP、廣播覆寫、API Key、開機逾時、快取 IP） |
-| 架構 | 單一 ViewModel + StateFlow + Pure Kotlin 狀態機 reducer，不使用 Room、Hilt、Retrofit |
+| 設定儲存 | DataStore（`List<Host>`：固定 UUID `id`、主機名稱、MAC、固定 IP、廣播覆寫、API Key、開機逾時、快取 IP；舊資料自動補齊 UUID 並寫回） |
+| 架構 | 單一 ViewModel + StateFlow + 每主機獨立狀態機（`Map<hostId, HostMachineState>`，Pure Kotlin reducer），不使用 Room、Hilt、Retrofit |
 
 ### 4.2 檔案結構
 
 ```
 android/app/src/main/
 ├── assets/ui/
-│   ├── index.html               # 淺色主畫面（大按鈕／ONLINE 監控儀表板 + 縮小長按關機）與設定頁
-│   ├── style.css                # 淺暖灰白純 Flexbox 樣式（支援直向與橫向免捲動、相容 Android 7.0 WebView）
-│   └── app.js                   # ES5 互動、Canvas 2D 60 筆折線圖、精準 DOM 更新與 AndroidBridge 橋接
+│   ├── index.html               # 直向四畫面（主機列表／主機詳情／主機設定／新增主機）與三個底部面板
+│   ├── style.css                # 暖紙白純 Flexbox 直向樣式（相容 Android 7.0 Chrome 51 WebView）
+│   └── app.js                   # ES5 互動、SVG 圓環／進度環、增量 DOM 更新與多主機 AndroidBridge 橋接
 └── java/com/wol/app/
-    ├── MainActivity.kt          # 全螢幕沉浸、FLAG_KEEP_SCREEN_ON、onStart/onStop 前景追蹤、WebView 橋接與 QR 掃描
-    ├── HostViewModel.kt         # 5 秒 /health 輪詢、ONLINE 前景 2 秒 /metrics 輪詢、IP 解析、WOL 與關機
-    ├── state/HostStateMachine.kt# Pure Kotlin 四狀態機 reducer（僅由 /health 與電源操作驅動）
+    ├── MainActivity.kt          # 直向沉浸全螢幕、FLAG_KEEP_SCREEN_ON、前景生命週期、多主機 WebView 橋接與 QR 掃描
+    ├── HostViewModel.kt         # 多主機獨立 5 秒 ping→/health 輪詢、詳情 2 秒／列表 5 秒 /metrics 輪詢、WOL 與關機
+    ├── state/HostStateMachine.kt# Pure Kotlin 五狀態機 reducer 與 MultiHostStateReducer（Map<hostId, HostMachineState>）
     ├── wol/
     │   ├── MacAddress.kt        # MAC 格式驗證與正規化（大寫、: 分隔、補齊前導 0）
     │   ├── MagicPacket.kt       # 送 WOL（UDP 9 / 7 + MulticastLock）
@@ -110,7 +113,7 @@ android/app/src/main/
     │   ├── NetworkMath.kt       # DHCP little-endian 與廣播位址／子網計算
     │   ├── ArpParser.kt         # /proc/net/arp 解析
     │   └── HostDiscovery.kt     # ARP 解析（60 秒掃描節流）、GET /health、GET /metrics、POST /power/shutdown
-    └── data/Settings.kt         # DataStore（List<Host>）
+    └── data/Settings.kt         # DataStore（List<Host>、UUID 遷移、依 MAC 去重新增／更新）
 ```
 
 ### 4.3 送出 WOL
@@ -186,9 +189,9 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 
 ---
 
-## 6. 多台機器（後續擴充）
+## 6. 多台機器
 
-- Android 設定資料已存成清單（`List<Host>`），未來新增多台主機 UI 時無須更改 DataStore 結構。
+- Android 端已完整支援多台主機：每台主機擁有獨立 UUID `id`（舊資料讀取時自動補齊並寫回）、各自獨立的 `HostMachineState` 與 5 秒 ping→`/health` 輪詢、列表／詳情分流 `/metrics` 輪詢、主機列表 2 欄面板與底部切換面板，以及掃描重複 MAC 自動更新既有主機而不重複新增。
 
 ---
 
@@ -198,8 +201,9 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 |---|---|
 | **Phase 0** | 主機 BIOS / Realtek 網卡 WOL 設定與區網廣播驗證 |
 | **Phase 1（已完成）** | 淺色 HTML+CSS 手機 App（WOL 開機、`/health` 偵測、長按關機、QR Code 配對、固定 IP／ARP 解析與除錯） |
-| **Phase 2（已完成）** | 效能監控（`GET /metrics` 按需背景取樣 + Android ONLINE 前景監控儀表板與 Canvas 2D 折線圖） |
+| **Phase 2（已完成）** | 效能監控（`GET /metrics` 按需背景取樣 + Android ONLINE 前景監控面板） |
 | **Phase 3（已完成）** | 主機端改寫為 Go 單一行程系統匣程式（取代 `.NET` 服務與獨立 GUI），保持 API 100% 相容並預留 macOS／Linux 跨平台結構 |
+| **Phase 4（已完成）** | Android 多台主機支援（UUID 遷移、每主機獨立狀態與輪詢、重複 MAC 更新）與直向暖石面板介面改版 |
 
 ---
 

@@ -25,18 +25,23 @@
 - `android/gradle.properties`：Gradle JVM、AndroidX 與 R 類別編譯設定。
 - `android/gradle/libs.versions.toml`：Version Catalog，鎖定 AGP、Kotlin、Activity/Lifecycle、Coroutines、DataStore、kotlinx.serialization、`zxing-android-embedded`（離線 QR 掃描）與 JUnit 版本（皆支援 `minSdk 24`）。
 - `android/app/build.gradle.kts`：`:app` 模組建置腳本（`minSdk 24`、`compileSdk 37`、`targetSdk 37`、`versionName = "0.0.0-prealpha"`、`versionCode = 1`）。
-- `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`，以及標準 `LAUNCHER` 入口。
+- `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`、`MainActivity` 鎖定直向（`android:screenOrientation="portrait"`），以及標準 `LAUNCHER` 入口。
 - `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、與主機端 `app.svg` 一致之暖紙白橘色電源符號 Android 7.x 相容 PNG 圖示（`mdpi`～`xxxhdpi`）與 API 26+ Adaptive Icon。
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
-- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線介面，依 Stitch 設計稿以 `360×640`（直向）與 `640×360`（橫向）等比例換算排版：頂部含主機名稱／目前 IP（橫向時右側並排狀態 LED 與 IP）與無框齒輪圖示「設定」按鈕；非 `ONLINE`（`OFF`／`BOOTING`／`WAITING_LOGIN`）顯示中央圓形電源鍵（開機中沿外圈繪製 16 段圓形 SVG 進度環）；`ONLINE`／`SHUTTING_DOWN` 顯示 CPU／GPU 20 格分段式長條、細線分隔規格表（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度）與 2 秒橫向橘色填滿「長按關機」按鈕；底部為 LED 狀態列與暫態錯誤行；另含 div 遮罩底部面板式關機確認對話框，以及採圖示返回／儲存、常駐表單欄位（API Key 預設顯示圓點遮罩＋末 4 碼膠囊，附顯示切換與複製按鈕）、淺色外框「掃描 QR Code 配對」按鈕與預設收合「進階選項」（展開顯示縮排連線診斷：解析到的 IP、最後一次 ping、最後一次 `/health`）之設定頁。
-- `style.css`：集中於 `:root` 的 DeskPulse 色彩 CSS 變數與純 Flexbox 樣式（零外部依賴、不含 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），依比例換算直向（`390 → 360`）與橫向（`720×405 → 640×360`）免捲動版面與 1.2s LED 閃爍動畫，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
-- `app.js`：純 ES5 前端邏輯，負責五狀態渲染（`OFF`／`BOOTING`／`WAITING_LOGIN`／`ONLINE`／`SHUTTING_DOWN`）、`window.onMetrics(...)` 增量 DOM 更新（原地更新文字／寬度／20 格分段 class，不重建 DOM；依設計稿記憶體／VRAM 標示 `GB`、磁碟顯示 `剩餘 … / … GiB` 並以深色長條代表已用空間比例，忽略 `tempC`）、null 欄位隱藏、2 秒長按關機（提前放開即時取消）、錯誤訊息 5 秒淡出、設定頁常駐表單即時驗證與 `AndroidBridge` 雙向通訊。
+- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線直向介面（依 390×884 設計稿比例換算至 360×640，移除橫向版面），包含四個畫面與三個底部面板：
+  - **主機列表**：固定頁首（標題「主機」＋右上「＋」）、2 欄正方形面板格狀排列（依狀態顯示右上動作鍵與左下 CPU 圓環／12 段開機進度環／「—」）、橫跨兩欄且位於出錯列下方的 5 秒自動消失錯誤卡片，以及無主機時的空狀態頁。
+  - **主機詳情**：固定頁首（2 台以上顯示返回箭頭與主機名稱下拉切換，單主機隱藏返回與下拉改提供「＋」方便新增第 2 台，右側齒輪進設定）、非在線狀態顯示中央大圓形電源鍵（`BOOTING` 外圈 16 段 SVG 進度環、`WAITING_LOGIN` 灰顯並附提示文字）、`ONLINE`／`SHUTTING_DOWN` 顯示圓角 CPU／GPU 20 格分段面板與細線分隔數據面板（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度），固定頁尾為 2 秒橫向填滿「長按關機」膠囊按鈕與 LED 狀態列（`SHUTTING_DOWN` 紅燈閃爍且面板降透明度）。
+  - **主機設定**：固定頁首（返回＋主機名稱＋儲存圖示）、兩張圓角表單面板（API Key 採圓點遮蔽＋末 4 碼膠囊、眼睛切換與複製按鈕）、「重新掃描 QR Code」膠囊按鈕、預設收合之「進階選項」（即時更新解析 IP／最後 ping／最後 `/health`），以及底部「刪除此主機」。
+  - **新增主機**：固定頁首（返回＋「新增主機」）、頂部「掃描 QR Code」膠囊按鈕、手動輸入表單（即時驗證與行內橘色錯誤文字，API Key 填寫後轉遮蔽膠囊），固定頁尾為「新增」按鈕。
+  - **底部面板與提示**：以 div 遮罩實作「切換主機」、「關機確認」、「刪除確認」底部面板與一次性 Toast 提示。
+- `style.css`：手寫暖紙白純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
+- `app.js`：純 ES5 前端邏輯，管理四畫面路由渲染、每主機錯誤卡片 5 秒自動關閉、`window.onHostMetrics(...)` 增量 DOM 更新（列表 CPU 圓環與詳細畫面 CPU／GPU／規格表皆不重建 DOM）、2 秒長按關機（提前放開即時取消）、QR 掃描自動填入與重複 MAC 更新／跨主機重掃防呆、設定頁與新增主機表單驗證，以及多主機 `AndroidBridge` 雙向通訊。
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/app/`）
-- `MainActivity.kt`：應用程式入口，負責沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 HTML/CSS WebView、`AndroidBridge`（`@JavascriptInterface`）、推送狀態與 `lastPingText`／`lastHealthResultText`、以 `window.onMetrics(...)` 推送監控 JSON、ZXing QR Code 掃描（`ScanContract`）、震動回饋與設定頁返回鍵處理。
-- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，串接 DataStore 設定、Magic Packet 發送、固定 IP／快取 IP／ARP 解析優先序、每 5 秒 `GET /health` 輪詢（失敗時對目標 IP 執行 ICMPv4 ping 判斷是否停在 Windows 登入畫面並回報 `WAITING_LOGIN` 與 `lastPingText`）、MAC 不符清除快取重查、`ONLINE` 且前景時每 2 秒 `GET /metrics` 輪詢（不影響狀態機，401 顯示「API Key 錯誤」，其他失敗顯示「暫無資料」）、`POST /power/shutdown` 關機，並輸出診斷資訊供設定頁顯示。
-- `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`），由 `/health`、ICMP ping 與開關機操作驅動，處理開機／關機 120 秒逾時、`BOOTING`／`OFF` 收到 ping 切至 `WAITING_LOGIN`、`ONLINE` 連續 3 次僅 ping 通切回 `WAITING_LOGIN` 與連續 3 次全失敗回到 `OFF`。
+- `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
+- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（0 台或 2 台以上進列表、1 台直接進詳細畫面）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 主機每 2 秒輪詢、主機列表對所有 `ONLINE` 主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；新增主機時若 MAC 與既有主機相同則改為更新並導向該主機詳情顯示一次性提示。
+- `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），支援 `ClearError` 事件與主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
 - `wol/MacAddress.kt`：Pure Kotlin MAC 位址解析、格式驗證（接受 `:` 或 `-` 分隔與 1–2 位十六進位）與正規化（轉大寫、統一 `:`、補齊前導 0）。
 - `wol/MagicPacket.kt`：Pure Kotlin 102-byte Magic Packet payload 建構，以及取得／釋放 `WifiManager.MulticastLock` 並透過 UDP 廣播至 port 9 與 7（各 3 次、間隔 100ms）的傳送實作。
 - `wol/PairingQrParser.kt`：Pure Kotlin QR Code 配對內容解析器，支援 JSON（`apiKey`、`mac`、`hostname`，相容舊 `token` 欄位）與純文字 API Key。
@@ -44,9 +49,10 @@
 - `network/NetworkMath.kt`：Pure Kotlin IPv4 驗證、Android little-endian DHCP 整數轉換、CIDR 遮罩與廣播位址計算，以及子網掃描目標位址列舉。
 - `network/ArpParser.kt`：Pure Kotlin `/proc/net/arp` 解析器，過濾未完成或無效項目並依正規化 MAC 找出對應 IP（僅供 IP 解析，不作開機判斷）。
 - `network/HostDiscovery.kt`：Android 網路層（`HostNetworkClient` / `AndroidHostNetworkClient`），負責偵測 Wi-Fi 子網與廣播位址、ARP 解析（先讀 `/proc/net/arp`，找不到才做子網 UDP 掃描再讀一次，且子網掃描最多每 60 秒一次）、`GET /health`（逾時 2 秒）、`/system/bin/ping -c 1 -W 1` ICMPv4 探測（解析 RTT ms）、`GET /metrics`（帶 `X-API-Key`，逾時 2 秒）與 `POST /power/shutdown`（帶 `X-API-Key`，逾時 3 秒）。
-- `data/Settings.kt`：DataStore 偏好設定儲存層（`Host` 資料模型與 `SettingsRepository`），以 `List<Host>` JSON 陣列持久化主機名稱、MAC、固定 IP、廣播覆寫、API Key（自動相容遷移舊 `token` 欄位）、開機逾時與快取 IP。
+- `data/Settings.kt`：DataStore 偏好設定儲存層（`Host`、`SettingsMigration` 與 `SettingsRepository`），以 `List<Host>` JSON 陣列持久化各主機固定 UUID `id`、名稱、MAC、固定 IP、廣播覆寫、API Key（相容遷移舊 `token` 欄位）、開機逾時（預設 90 秒）與快取 IP；讀取舊資料時自動補齊／去重 UUID、移除空白舊版佔位資料並寫回，提供依 MAC 去重新增／更新、依 `hostId` 修改／刪除／快取 IP 更新。
 
 ### JVM 單元測試（`android/app/src/test/java/com/wol/app/`）
+- `data/SettingsMigrationTest.kt`：舊版缺 `id`／非 UUID／`token` 欄位遷移、重複 UUID 去重、空白舊佔位主機清理與冪等讀取測試。
 - `wol/MacAddressTest.kt`：MAC 位址解析、格式驗證、補齊前導 0 與正規化測試。
 - `wol/MagicPacketTest.kt`：Magic Packet 102-byte payload 結構與異常輸入測試。
 - `wol/PairingQrParserTest.kt`：QR Code JSON、相容舊 `token` 與純文字 API Key 解析測試。
@@ -54,7 +60,7 @@
 - `network/PingOutputParserTest.kt`：Android `/system/bin/ping` RTT 時間解析與無回應測試。
 - `network/NetworkMathTest.kt`：IPv4 驗證、DHCP little-endian 廣播位址計算、遮罩驗證與子網掃描範圍測試。
 - `network/ArpParserTest.kt`：`/proc/net/arp` 解析、單字元 hex MAC 正規化、不完整項目過濾與介面優先序測試。
-- `state/HostStateMachineTest.kt`：五狀態機 reducer 全轉換路徑（含 `WAITING_LOGIN` 與 `PingSucceeded`）、開機／關機逾時、API Key／連線錯誤維持 `ONLINE`、手動開機偵測與連續 3 次失敗退回 `OFF` 測試。
+- `state/HostStateMachineTest.kt`：五狀態機 reducer 全轉換路徑（含 `WAITING_LOGIN` 與 `PingSucceeded`）、開機／關機逾時、API Key／連線錯誤維持 `ONLINE`、手動開機偵測、連續 3 次失敗退回 `OFF`，以及多主機狀態隔離與單機開機失敗不影響他機測試。
 
 ---
 

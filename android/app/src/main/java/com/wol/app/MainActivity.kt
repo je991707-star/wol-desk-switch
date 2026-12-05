@@ -1,6 +1,8 @@
 package com.wol.app
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.os.Build
@@ -37,6 +39,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
     private var uiReady = false
+    private var pendingQrMode: String = "add"
+    private var pendingQrHostId: String = ""
 
     private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@registerForActivityResult
@@ -44,6 +48,8 @@ class MainActivity : ComponentActivity() {
         if (parsed != null) {
             val payload = json.encodeToString(
                 JsQrResult(
+                    mode = pendingQrMode,
+                    hostId = pendingQrHostId,
                     apiKey = parsed.apiKey,
                     mac = parsed.mac,
                     hostname = parsed.hostname,
@@ -53,7 +59,7 @@ class MainActivity : ComponentActivity() {
                 webView.evaluateJavascript("window.onQrScanned($payload);", null)
             }
         } else {
-            val msg = json.encodeToString("QR Code 無法辨識為 API Key")
+            val msg = json.encodeToString("QR Code 無法辨識為配對資訊")
             runOnUiThread {
                 webView.evaluateJavascript("window.onQrScanError($msg);", null)
             }
@@ -96,9 +102,7 @@ class MainActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    if (viewModel.uiState.value.isSettingsOpen) {
-                        viewModel.closeSettings()
-                    } else {
+                    if (!viewModel.navigateBack()) {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
                         isEnabled = true
@@ -111,7 +115,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.uiState.collect { state ->
-                        if (uiReady) {
+                        if (uiReady && state.isLoaded) {
                             pushStateToWeb(state)
                         }
                     }
@@ -165,42 +169,61 @@ class MainActivity : ComponentActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private fun pushStateToWeb(state: HostUiState) {
-        val dto = JsAppState(
-            status = state.machine.status.name,
-            hostName = state.host.name,
-            mac = state.host.mac,
-            apiKey = state.host.effectiveApiKey,
-            fixedIp = state.host.fixedIp,
-            broadcastOverride = state.host.broadcastOverride,
+    private fun pushStateToWeb(state: AppUiState) {
+        val hostDtos = state.hosts.map { host ->
+            val machine = state.machineFor(host.id)
+            val diag = state.diagnosticsFor(host.id)
+            JsHostItem(
+                id = host.id,
+                name = host.name,
+                mac = host.mac,
+                apiKey = host.effectiveApiKey,
+                fixedIp = host.fixedIp,
+                broadcastOverride = host.broadcastOverride,
+                bootTimeoutSec = host.bootTimeoutSec,
+                status = machine.status.name,
+                transitionElapsedSec = diag.transitionElapsedSec,
+                errorMessage = machine.errorMessage ?: diag.wolErrorMessage,
+                resolvedIp = state.activeTargetIpFor(host),
+                resolvedIpDisplay = state.resolvedIpDisplayFor(host),
+                lastPingText = diag.lastPingText,
+                lastHealthResultText = diag.lastHealthResultText,
+            )
+        }
+        val dto = JsMultiHostState(
+            screen = state.screen.name,
+            selectedHostId = state.selectedHostId,
+            hosts = hostDtos,
             detectedBroadcast = state.detectedBroadcast,
-            bootTimeoutSec = state.host.bootTimeoutSec,
-            isSettingsOpen = state.isSettingsOpen,
-            isHostConfigured = state.isHostConfigured,
-            transitionElapsedSec = state.transitionElapsedSec,
-            errorMessage = state.machine.errorMessage ?: state.wolErrorMessage,
-            resolvedIp = state.machine.resolvedIp ?: state.host.cachedIp,
-            resolvedIpDisplay = state.resolvedIpDisplay,
-            lastPingText = state.lastPingText,
-            lastHealthResultText = state.lastHealthResultText,
+            toast = state.toastMessage,
+            toastSeq = state.toastSeq,
         )
         val encoded = json.encodeToString(dto)
         webView.evaluateJavascript("window.renderAppState($encoded);", null)
     }
 
-    private fun pushMetricsToWeb(metrics: MetricsUiPayload) {
-        val encoded = json.encodeToString(metrics)
-        webView.evaluateJavascript("window.onMetrics($encoded);", null)
+    private fun pushMetricsToWeb(metricsMap: Map<String, MetricsUiPayload>) {
+        val encoded = json.encodeToString(metricsMap)
+        webView.evaluateJavascript("window.onHostMetrics($encoded);", null)
     }
 
-    private fun launchQrScanner() {
+    private fun launchQrScanner(mode: String, hostId: String) {
+        pendingQrMode = mode
+        pendingQrHostId = hostId
         val options = ScanOptions().apply {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("請掃描 Windows 畫面上的 API Key QR Code")
+            setPrompt("請掃描 Windows 畫面上的配對 QR Code")
             setBeepEnabled(false)
-            setOrientationLocked(false)
+            setOrientationLocked(true)
         }
         qrScanLauncher.launch(options)
+    }
+
+    private fun copyTextToClipboard(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("WolAgent API Key", text))
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -228,47 +251,60 @@ class MainActivity : ComponentActivity() {
         fun onUiReady() {
             runOnUiThread {
                 uiReady = true
-                pushStateToWeb(viewModel.uiState.value)
+                if (viewModel.uiState.value.isLoaded) {
+                    pushStateToWeb(viewModel.uiState.value)
+                }
                 pushMetricsToWeb(viewModel.metricsState.value)
             }
         }
 
         @JavascriptInterface
-        fun onPowerClick() {
-            runOnUiThread { viewModel.onPowerButtonPressed() }
+        fun onSelectHost(hostId: String) {
+            runOnUiThread { viewModel.selectHost(hostId) }
         }
 
         @JavascriptInterface
-        fun onConfirmShutdown() {
-            runOnUiThread { viewModel.onConfirmShutdown() }
+        fun onOpenList() {
+            runOnUiThread { viewModel.openList() }
         }
 
         @JavascriptInterface
-        fun onOpenSettings() {
-            runOnUiThread { viewModel.openSettings() }
+        fun onOpenSettings(hostId: String) {
+            runOnUiThread { viewModel.openSettings(hostId) }
         }
 
         @JavascriptInterface
-        fun onCloseSettings() {
-            runOnUiThread { viewModel.closeSettings() }
+        fun onOpenAddHost() {
+            runOnUiThread { viewModel.openAddHost() }
         }
 
         @JavascriptInterface
-        fun onRefreshBroadcast() {
-            runOnUiThread { viewModel.refreshDetectedBroadcast() }
+        fun onNavigateBack() {
+            runOnUiThread { viewModel.navigateBack() }
         }
 
         @JavascriptInterface
-        fun onScanQrCode() {
-            runOnUiThread { launchQrScanner() }
+        fun onPowerClick(hostId: String) {
+            runOnUiThread { viewModel.onPowerButtonPressed(hostId) }
         }
 
         @JavascriptInterface
-        fun onSaveSettings(rawJson: String) {
+        fun onConfirmShutdown(hostId: String) {
+            runOnUiThread { viewModel.onConfirmShutdown(hostId) }
+        }
+
+        @JavascriptInterface
+        fun onDismissError(hostId: String) {
+            runOnUiThread { viewModel.dismissError(hostId) }
+        }
+
+        @JavascriptInterface
+        fun onSaveHost(hostId: String, rawJson: String) {
             runOnUiThread {
-                val parsed = runCatching { json.decodeFromString<JsSaveSettings>(rawJson) }.getOrNull()
+                val parsed = runCatching { json.decodeFromString<JsHostForm>(rawJson) }.getOrNull()
                     ?: return@runOnUiThread
                 viewModel.saveHostSettings(
+                    hostId = hostId,
                     name = parsed.name,
                     mac = parsed.mac,
                     fixedIp = parsed.fixedIp,
@@ -280,6 +316,42 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun onAddHost(rawJson: String) {
+            runOnUiThread {
+                val parsed = runCatching { json.decodeFromString<JsHostForm>(rawJson) }.getOrNull()
+                    ?: return@runOnUiThread
+                viewModel.addHost(
+                    name = parsed.name,
+                    mac = parsed.mac,
+                    fixedIp = parsed.fixedIp,
+                    broadcastOverride = parsed.broadcastOverride,
+                    apiKey = parsed.apiKey,
+                    bootTimeoutSec = parsed.bootTimeoutSec,
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun onDeleteHost(hostId: String) {
+            runOnUiThread { viewModel.deleteHost(hostId) }
+        }
+
+        @JavascriptInterface
+        fun onScanQrCode(mode: String, hostId: String) {
+            runOnUiThread { launchQrScanner(mode, hostId) }
+        }
+
+        @JavascriptInterface
+        fun onRefreshBroadcast() {
+            runOnUiThread { viewModel.refreshDetectedBroadcast() }
+        }
+
+        @JavascriptInterface
+        fun copyToClipboard(text: String) {
+            runOnUiThread { copyTextToClipboard(text) }
+        }
+
+        @JavascriptInterface
         fun vibrate(durationMs: Int) {
             triggerVibration(durationMs.toLong().coerceIn(10L, 200L))
         }
@@ -287,17 +359,25 @@ class MainActivity : ComponentActivity() {
 }
 
 @Serializable
-private data class JsAppState(
-    val status: String,
-    val hostName: String,
+private data class JsMultiHostState(
+    val screen: String,
+    val selectedHostId: String?,
+    val hosts: List<JsHostItem>,
+    val detectedBroadcast: String,
+    val toast: String?,
+    val toastSeq: Long,
+)
+
+@Serializable
+private data class JsHostItem(
+    val id: String,
+    val name: String,
     val mac: String,
     val apiKey: String,
     val fixedIp: String,
     val broadcastOverride: String,
-    val detectedBroadcast: String,
     val bootTimeoutSec: Int,
-    val isSettingsOpen: Boolean,
-    val isHostConfigured: Boolean,
+    val status: String,
     val transitionElapsedSec: Int,
     val errorMessage: String?,
     val resolvedIp: String?,
@@ -307,17 +387,19 @@ private data class JsAppState(
 )
 
 @Serializable
-private data class JsSaveSettings(
+private data class JsHostForm(
     val name: String = "",
     val mac: String = "",
     val fixedIp: String = "",
     val broadcastOverride: String = "",
     val apiKey: String = "",
-    val bootTimeoutSec: Int = 120,
+    val bootTimeoutSec: Int = 90,
 )
 
 @Serializable
 private data class JsQrResult(
+    val mode: String,
+    val hostId: String,
     val apiKey: String,
     val mac: String?,
     val hostname: String?,

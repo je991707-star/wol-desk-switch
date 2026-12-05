@@ -222,4 +222,44 @@ class HostStateMachineTest {
         state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.109", 45_000L, 120))
         assertEquals(HostStatus.WAITING_LOGIN, state.status)
     }
+
+    @Test
+    fun multiHostStatesAreIsolatedAndOneBootFailureDoesNotAffectAnother() {
+        val hostA = "11111111-1111-4111-8111-111111111111"
+        val hostB = "22222222-2222-4222-8222-222222222222"
+
+        var states = MultiHostStateReducer.syncHosts(emptyMap(), listOf(hostA, hostB))
+        assertEquals(HostStatus.OFF, states[hostA]?.status)
+        assertEquals(HostStatus.OFF, states[hostB]?.status)
+
+        // Both hosts start booting independently
+        states = MultiHostStateReducer.reduce(states, hostA, HostEvent.PowerButtonPressed(nowMs = 1_000L))
+        states = MultiHostStateReducer.reduce(states, hostB, HostEvent.PowerButtonPressed(nowMs = 2_000L))
+        assertEquals(HostStatus.BOOTING, states[hostA]?.status)
+        assertEquals(HostStatus.BOOTING, states[hostB]?.status)
+
+        // Host A comes ONLINE while Host B times out with boot failure
+        states = MultiHostStateReducer.reduce(
+            states,
+            hostA,
+            HostEvent.HealthSucceeded(ip = "192.168.1.101", nowMs = 20_000L, shutdownTimeoutSec = 120),
+        )
+        states = MultiHostStateReducer.reduce(
+            states,
+            hostB,
+            HostEvent.TimeoutTick(nowMs = 130_000L, bootTimeoutSec = 90, shutdownTimeoutSec = 120),
+        )
+
+        assertEquals(HostStatus.ONLINE, states[hostA]?.status)
+        assertEquals("192.168.1.101", states[hostA]?.resolvedIp)
+        assertNull(states[hostA]?.errorMessage)
+
+        assertEquals(HostStatus.OFF, states[hostB]?.status)
+        assertEquals(HostStateMachine.BOOT_FAILED_MESSAGE, states[hostB]?.errorMessage)
+
+        // Clearing error on Host B leaves Host A untouched
+        states = MultiHostStateReducer.reduce(states, hostB, HostEvent.ClearError)
+        assertNull(states[hostB]?.errorMessage)
+        assertEquals(HostStatus.ONLINE, states[hostA]?.status)
+    }
 }

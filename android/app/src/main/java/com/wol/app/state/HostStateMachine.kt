@@ -24,6 +24,7 @@ sealed interface HostEvent {
     data class PingSucceeded(val ip: String, val nowMs: Long, val shutdownTimeoutSec: Int) : HostEvent
     data class HealthFailed(val nowMs: Long, val bootTimeoutSec: Int) : HostEvent
     data class TimeoutTick(val nowMs: Long, val bootTimeoutSec: Int, val shutdownTimeoutSec: Int) : HostEvent
+    data object ClearError : HostEvent
     data object HostConfigChanged : HostEvent
 }
 
@@ -41,6 +42,8 @@ object HostStateMachine {
     fun reduce(state: HostMachineState, event: HostEvent): HostMachineState {
         return when (event) {
             HostEvent.HostConfigChanged -> HostMachineState()
+
+            HostEvent.ClearError -> state.copy(errorMessage = null)
 
             is HostEvent.PowerButtonPressed -> {
                 if (state.status != HostStatus.OFF) {
@@ -238,5 +241,33 @@ object HostStateMachine {
         } else {
             state
         }
+    }
+}
+
+/**
+ * Pure Kotlin per-host state map helper ensuring events for one host never affect other hosts.
+ */
+object MultiHostStateReducer {
+    fun reduce(
+        states: Map<String, HostMachineState>,
+        hostId: String,
+        event: HostEvent,
+    ): Map<String, HostMachineState> {
+        val current = states[hostId] ?: HostMachineState()
+        val next = HostStateMachine.reduce(current, event)
+        if (next == current && hostId in states) return states
+        return states + (hostId to next)
+    }
+
+    fun syncHosts(
+        states: Map<String, HostMachineState>,
+        hostIds: Collection<String>,
+    ): Map<String, HostMachineState> {
+        val idSet = hostIds.toSet()
+        val next = LinkedHashMap<String, HostMachineState>(hostIds.size)
+        for (id in hostIds) {
+            next[id] = states[id] ?: HostMachineState()
+        }
+        return if (next.keys == idSet && next == states) states else next
     }
 }
