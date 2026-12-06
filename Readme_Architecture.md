@@ -24,7 +24,7 @@
 - `android/build.gradle.kts`：Root Gradle plugin 宣告（AGP 與 kotlinx.serialization）。
 - `android/gradle.properties`：Gradle JVM、AndroidX 與 R 類別編譯設定。
 - `android/gradle/libs.versions.toml`：Version Catalog，鎖定 AGP、Kotlin、Activity/Lifecycle、Coroutines、DataStore、kotlinx.serialization、`zxing-android-embedded`（離線 QR 掃描）與 JUnit 版本（皆支援 `minSdk 24`）。
-- `android/app/build.gradle.kts`：`:app` 模組建置腳本（`namespace = "com.wol.rouse"`、`applicationId = "com.wol.rouse"`、`archivesName = "rouse-${versionName}"`、`minSdk 24`、`compileSdk 37`、`targetSdk 37`、`versionName = "0.0.0-prealpha"`、`versionCode = 1`）。
+- `android/app/build.gradle.kts`：`:app` 模組建置腳本（`namespace = "com.wol.rouse"`、`applicationId = "com.wol.rouse"`、`archivesName = "rouse-${versionName}"`、`minSdk 24`、`compileSdk 37`、`targetSdk 37`、`versionName = "0.0.0-prealpha2"`、`versionCode = 2`）。
 - `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`、`MainActivity` 鎖定直向（`android:screenOrientation="portrait"`），以及標準 `LAUNCHER` 入口。
 - `android/app/src/main/res/`：App 名稱（`Rouse`）、淺紙白無標題列主題（`#EFEDE7`）、與主機端 `app.svg` 一致之暖紙白橘色電源符號 Android 7.x 相容 PNG 圖示（`mdpi`～`xxxhdpi`）與 API 26+ Adaptive Icon。
 

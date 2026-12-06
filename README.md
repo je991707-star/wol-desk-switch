@@ -20,15 +20,16 @@
 ┌──────────────────────────┐  關機中：按鈕 → UDP 廣播 Magic Packet (9 / 7)  ┌─────────────────────────────┐
 │ Android 手機 App         │ ──────────────────────────────────────────────▶ │ Windows 主機 (Rouse Host)    │
 │ Rouse 離線 WebView       │                                                 │ Go 單一行程系統匣常駐程式     │
-│                          │  每 5 秒 GET /health (TCP 47800) / ICMPv4 ping │ 0.0.0.0:47800（純被動 API）   │
-│  OFF / BOOTING /         │ ◀─────────────────────────────────────────────▶ │   /health /metrics /power/*  │
-│  WAITING_LOGIN / ONLINE /│  ONLINE 前景每 2 秒 GET /metrics (X-API-Key)    │ 127.0.0.1:47802（僅限本機）   │
-│  SHUTTING_DOWN           │  長按關機 → POST /power/shutdown                │   /pair /qr.png /diagnostics │
-└──────────────────────────┘                                                 └─────────────────────────────┘
+│                          │  每 5 秒 GET /health (HTTPS 47801 / HTTP 47800) │ 0.0.0.0:47801（HTTPS TLS1.2） │
+│  OFF / BOOTING /         │ ◀─────────────────────────────────────────────▶ │ 0.0.0.0:47800（HTTP 相容）    │
+│  WAITING_LOGIN / ONLINE /│  ONLINE 前景每 2 秒 GET /metrics (X-API-Key)    │   /health /metrics /power/*  │
+│  SHUTTING_DOWN           │  長按關機 → POST /power/shutdown                │ 127.0.0.1:47802（僅限本機）   │
+└──────────────────────────┘                                                 │   /pair /qr.png /diagnostics │
+                                                                             └─────────────────────────────┘
 ```
 
-- **Android App（`android/`）**：Rouse 全螢幕常亮離線 WebView 介面（相容 Android 7.0 內建 WebView），支援多台主機管理、關機與等待登入時為圓形電源鍵，開機且前景時切換為 CPU／GPU／記憶體／顯示記憶體／磁碟／網路即時儀表板與 2 秒長按關機鍵，並支援離線掃描 QR Code 配對。
-- **Windows 主機端（`agent/`，Rouse Host）**：以 Go 撰寫的單一行程系統匣常駐程式（純被動 HTTP，不發送任何 UDP 廣播或 mDNS 探索封包、不安裝核心驅動），提供區網監控與關機 API、本機配對 QR Code 頁面與 Windows WOL 設定檢查工具。
+- **Android App（`android/`）**：Rouse 全螢幕常亮離線 WebView 介面（相容 Android 7.0 內建 WebView），支援多台主機管理、每主機獨立 HTTPS 憑證 SHA-256 指紋釘選（不信任系統 CA、不退回 HTTP）、關機與等待登入時為圓形電源鍵，開機且前景時切換為 CPU／GPU／記憶體／顯示記憶體／磁碟／網路即時儀表板與 2 秒長按關機鍵，並支援離線掃描 v2 QR Code 配對。
+- **Windows 主機端（`agent/`，Rouse Host）**：以 Go 撰寫的單一行程系統匣常駐程式（純被動 HTTPS／HTTP API，不發送任何 UDP 廣播或 mDNS 探索封包、不安裝核心驅動），首次啟動自動產生 10 年期 ECDSA P-256 自簽憑證並保護私鑰 ACL，提供區網監控與關機 API、本機配對 QR Code 頁面（支援手動重新產生 API Key 與憑證）與 Windows WOL 設定檢查工具。
 
 ---
 
@@ -47,10 +48,10 @@
 
 1. **Windows 主機端（Rouse Host）**：
    - 下載並執行 **`RouseHost-Setup-<版本>.exe`**（繁體中文安裝精靈，需系統管理員權限）。
-   - 安裝程式會自動安裝至 `C:\Program Files\Rouse\`、產生或從舊版遷移 `C:\ProgramData\Rouse\config.json`（保留 API Key）、建立僅限「私人網路」的 `Rouse Host (TCP 47800)` 與 `Rouse Host (ICMPv4 Echo)` 防火牆規則、設定開機自動啟動，並於首次安裝完成後自動開啟本機配對頁面 `http://127.0.0.1:47802/pair`。
+   - 安裝程式會自動安裝至 `C:\Program Files\Rouse\`、產生或從舊版遷移 `C:\ProgramData\Rouse\config.json`（保留 API Key）與自簽 HTTPS 憑證（升級不覆寫）、建立僅限「私人網路」的 `Rouse Host (TCP 47800)`、`Rouse Host (TCP 47801)` 與 `Rouse Host (ICMPv4 Echo)` 防火牆規則、設定開機自動啟動，並於首次安裝完成後自動開啟本機配對頁面 `http://127.0.0.1:47802/pair`。
 2. **Android 手機端（Rouse）**：
    - 下載 **`rouse-<版本>-debug.apk`** 並安裝至手機（需允許安裝未知來源應用程式）。
-   - 開啟 App → 點選右上角「＋」→ 點選「掃描 QR Code」，掃描 Windows 瀏覽器上的配對 QR Code 後按「新增」即可使用。
+   - 開啟 App → 點選右上角「＋」→ 點選「掃描 QR Code」，掃描 Windows 瀏覽器上的配對 QR Code 後按「新增」即可啟用 HTTPS 指紋釘選連線。
 
 ---
 
@@ -67,8 +68,8 @@ Wake-on-LAN 需要主機板 BIOS 與 Windows 網卡設定同時就緒：
    - 網卡進階屬性啟用 `Wake on Magic Packet`（與關機喚醒選項如 `Shutdown Wake-On-Lan`／`PME`）、停用節能乙太網路（EEE／Green Ethernet）。
    - Windows 目前網路設定檔設為「私人網路」，以讓 Rouse Host 防火牆規則生效。
 3. **內建「WOL 檢查」工具**：
-   - Windows 版 Rouse Host 已於本機兩欄式配對頁面右側（`http://127.0.0.1:47802/pair#diagnostics`，亦可從系統匣右鍵點選「WOL 檢查」）內建 12 項唯讀分組診斷（Windows 電源／網路卡／網路／硬體），全通過組自動收合、異常組自動展開，啟動時會檢查一次並在系統匣提示異常項數。
-   - 針對可自動調整的 Windows／網卡／網路設定檔／防火牆項目，頁面提供「修正」與「全部修正」按鈕，點擊後會透過 Windows UAC 單次提權完成修正。
+   - Windows 版 Rouse Host 已於本機兩欄式配對頁面右側（`http://127.0.0.1:47802/pair#diagnostics`，亦可從系統匣右鍵點選「WOL 檢查」）內建 13 項唯讀分組診斷（Windows 電源／網路卡／網路〔含 HTTPS port 47801 防火牆規則〕／硬體），全通過組自動收合、異常組自動展開，啟動時會檢查一次並在系統匣提示異常項數。
+   - 針對可自動調整的 Windows／網卡／網路設定檔／防火牆項目（共 9 項），頁面提供「修正」與「全部修正」按鈕，點擊後會透過 Windows UAC 單次提權完成修正。
 
 ---
 

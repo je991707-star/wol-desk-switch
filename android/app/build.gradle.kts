@@ -11,8 +11,8 @@ android {
         applicationId = "com.wol.rouse"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.0.0-prealpha"
+        versionCode = 2
+        versionName = "0.0.0-prealpha2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
