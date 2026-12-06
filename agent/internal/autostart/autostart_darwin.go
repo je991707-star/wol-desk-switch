@@ -2,7 +2,7 @@
 
 package autostart
 
-// TODO(darwin): manage ~/Library/LaunchAgents/com.wolagent.plist
+// TODO(darwin): manage ~/Library/LaunchAgents/com.rouse.host.plist
 func IsEnabled() (bool, error) {
 	return false, ErrNotSupported
 }

@@ -13,7 +13,7 @@ import (
 const (
 	runKeyPath             = `SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
 	startupApprovedKeyPath = `SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
-	valueName              = "WolAgent"
+	valueName              = "RouseHost"
 )
 
 var (
@@ -21,7 +21,7 @@ var (
 	approvedDisabledBytes = []byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
 )
 
-// IsEnabled checks whether WolAgent is registered to start at logon (HKLM or HKCU Run)
+// IsEnabled checks whether Rouse Host is registered to start at logon (HKLM or HKCU Run)
 // and not disabled in HKCU StartupApproved\Run (consistent with Task Manager Startup Apps).
 func IsEnabled() (bool, error) {
 	if !hasRunEntry(registry.LOCAL_MACHINE) && !hasRunEntry(registry.CURRENT_USER) {

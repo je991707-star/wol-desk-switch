@@ -1,4 +1,4 @@
-module wolagent
+module rouse-host
 
 go 1.26.0
 

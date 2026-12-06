@@ -1,0 +1,94 @@
+package com.wol.rouse.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsMigrationTest {
+    @Test
+    fun freshInstallReturnsEmptyListWithoutChanges() {
+        val res = SettingsMigration.decodeAndMigrate(null)
+        assertTrue(res.hosts.isEmpty())
+        assertFalse(res.changed)
+
+        val blank = SettingsMigration.decodeAndMigrate("   ")
+        assertTrue(blank.hosts.isEmpty())
+        assertFalse(blank.changed)
+    }
+
+    @Test
+    fun legacyHostWithoutIdOrPrimaryIdGetsStableUuidAndKeepsFields() {
+        val legacyJson = """
+            [
+              {
+                "name": "主力機",
+                "mac": "AA:BB:CC:00:00:01",
+                "fixedIp": "192.168.1.105",
+                "broadcastOverride": "192.168.1.255",
+                "bootTimeoutSec": 90,
+                "token": "legacy-secret-123"
+              },
+              {
+                "id": "primary",
+                "name": "工作站",
+                "mac": "AA:BB:CC:00:00:02",
+                "apiKey": "key-002"
+              }
+            ]
+        """.trimIndent()
+
+        var seq = 0
+        val uuids = listOf(
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+        )
+        val res = SettingsMigration.decodeAndMigrate(legacyJson) { uuids[seq++] }
+
+        assertTrue(res.changed)
+        assertEquals(2, res.hosts.size)
+
+        assertEquals(uuids[0], res.hosts[0].id)
+        assertEquals("主力機", res.hosts[0].name)
+        assertEquals("AA:BB:CC:00:00:01", res.hosts[0].mac)
+        assertEquals("192.168.1.105", res.hosts[0].fixedIp)
+        assertEquals("legacy-secret-123", res.hosts[0].apiKey)
+        assertEquals("", res.hosts[0].token)
+
+        assertEquals(uuids[1], res.hosts[1].id)
+        assertEquals("工作站", res.hosts[1].name)
+        assertEquals("key-002", res.hosts[1].apiKey)
+
+        // Second decode of encoded output should be a no-op
+        val reEncoded = SettingsMigration.encode(res.hosts)
+        val second = SettingsMigration.decodeAndMigrate(reEncoded)
+        assertFalse(second.changed)
+        assertEquals(res.hosts, second.hosts)
+    }
+
+    @Test
+    fun duplicateUuidsAreDeduplicatedAndValidUuidsPreserved() {
+        val dupId = "33333333-3333-4333-8333-333333333333"
+        val raw = """
+            [
+              {"id": "$dupId", "name": "A", "mac": "AA:BB:CC:00:00:01", "apiKey": "k1"},
+              {"id": "$dupId", "name": "B", "mac": "AA:BB:CC:00:00:02", "apiKey": "k2"}
+            ]
+        """.trimIndent()
+
+        val generated = "44444444-4444-4444-8444-444444444444"
+        val res = SettingsMigration.decodeAndMigrate(raw) { generated }
+
+        assertTrue(res.changed)
+        assertEquals(dupId, res.hosts[0].id)
+        assertEquals(generated, res.hosts[1].id)
+    }
+
+    @Test
+    fun dropsEmptyLegacyPlaceholderRecord() {
+        val raw = """[{"id":"primary","name":"Windows 主機","mac":"","apiKey":""}]"""
+        val res = SettingsMigration.decodeAndMigrate(raw)
+        assertTrue(res.changed)
+        assertTrue(res.hosts.isEmpty())
+    }
+}

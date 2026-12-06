@@ -10,8 +10,8 @@ $AgentDir = Split-Path -Parent $InstallerDir
 $RepoDir = Split-Path -Parent $AgentDir
 $OutDistDir = Join-Path $RepoDir "dist"
 $AgentDistDir = Join-Path $AgentDir "dist"
-$WinresJsonPath = Join-Path $AgentDir "cmd\wolagent\winres\winres.json"
-$IssPath = Join-Path $InstallerDir "wolagent.iss"
+$WinresJsonPath = Join-Path $AgentDir "cmd\rouse-host\winres\winres.json"
+$IssPath = Join-Path $InstallerDir "rouse-host.iss"
 
 # Ensure Go toolchain is reachable if installed in default user directory
 $userGoBin = Join-Path $env:USERPROFILE ".local\go\bin"
@@ -104,7 +104,7 @@ $appVersion = Resolve-AppVersion -Explicit $Version
 $numericVersion = Convert-ToNumericVersion -Ver $appVersion
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host " WolAgent Windows 安裝檔建置" -ForegroundColor Cyan
+Write-Host " Rouse Host Windows 安裝檔建置" -ForegroundColor Cyan
 Write-Host " 版本號：$appVersion (Windows 數字版本：$numericVersion)"
 Write-Host " ISCC  ：$isccExe"
 Write-Host "============================================================" -ForegroundColor Cyan
@@ -134,11 +134,11 @@ try {
 
     Push-Location $AgentDir
     try {
-        & go run github.com/tc-hib/go-winres@latest make --in cmd/wolagent/winres/winres.json --out cmd/wolagent/rsrc
+        & go run github.com/tc-hib/go-winres@latest make --in cmd/rouse-host/winres/winres.json --out cmd/rouse-host/rsrc
         if ($LASTEXITCODE -ne 0) {
             throw "go-winres 執行失敗（exit code $LASTEXITCODE）"
         }
-        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $AgentDir "cmd\wolagent\rsrc_windows_386.syso")
+        Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $AgentDir "cmd\rouse-host\rsrc_windows_386.syso")
     } finally {
         Pop-Location
     }
@@ -147,7 +147,7 @@ try {
     Write-Utf8NoBom -Path $WinresJsonPath -Content $origWinres
 }
 
-# 4. Run Go unit tests and build wolagent.exe
+# 4. Run Go unit tests and build rouse-host.exe
 Write-Host "[3/5] 執行 Go 單元測試..." -ForegroundColor Cyan
 Push-Location $AgentDir
 try {
@@ -156,12 +156,12 @@ try {
         throw "go test 失敗（exit code $LASTEXITCODE）"
     }
 
-    Write-Host "[4/5] 建置 agent/dist/wolagent.exe（v$appVersion）..." -ForegroundColor Cyan
+    Write-Host "[4/5] 建置 agent/dist/rouse-host.exe（v$appVersion）..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path $AgentDistDir -Force | Out-Null
     $env:GOOS = "windows"
     $env:GOARCH = "amd64"
-    $ldflags = "-H=windowsgui -s -w -X wolagent/internal/version.Version=$appVersion"
-    & go build -ldflags $ldflags -o (Join-Path $AgentDistDir "wolagent.exe") ./cmd/wolagent
+    $ldflags = "-H=windowsgui -s -w -X rouse-host/internal/version.Version=$appVersion"
+    & go build -ldflags $ldflags -o (Join-Path $AgentDistDir "rouse-host.exe") ./cmd/rouse-host
     if ($LASTEXITCODE -ne 0) {
         throw "go build 失敗（exit code $LASTEXITCODE）"
     }
@@ -169,7 +169,7 @@ try {
     Pop-Location
 }
 
-# 5. Compile Inno Setup installer -> dist/WolAgent-Setup-<version>.exe
+# 5. Compile Inno Setup installer -> dist/RouseHost-Setup-<version>.exe
 Write-Host "[5/5] 使用 Inno Setup 編譯安裝檔..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $OutDistDir -Force | Out-Null
 
@@ -182,7 +182,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ISCC.exe 編譯失敗（exit code $LASTEXITCODE）"
 }
 
-$outputExe = Join-Path $OutDistDir "WolAgent-Setup-$appVersion.exe"
+$outputExe = Join-Path $OutDistDir "RouseHost-Setup-$appVersion.exe"
 if (-not (Test-Path $outputExe)) {
     throw "找不到預期的安裝檔輸出：$outputExe"
 }

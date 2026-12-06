@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"wolagent/internal/admin"
-	"wolagent/internal/netinfo"
+	"rouse-host/internal/admin"
+	"rouse-host/internal/netinfo"
 )
 
 const (
@@ -679,7 +679,7 @@ func (c *windowsChecker) checkFirewall() CheckItem {
 	case !httpOK && icmpOK:
 		item.Status = StatusFail
 		item.Current = "缺少 HTTP 47800 規則"
-		item.Detail = fmt.Sprintf("缺少或未啟用「%s」，手機將無法連線至 WolAgent API。", admin.FirewallHTTPRuleName)
+		item.Detail = fmt.Sprintf("缺少或未啟用「%s」，手機將無法連線至 Rouse Host API。", admin.FirewallHTTPRuleName)
 		item.Fixable = true
 	default:
 		item.Status = StatusFail

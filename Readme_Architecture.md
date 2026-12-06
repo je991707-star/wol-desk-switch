@@ -1,6 +1,6 @@
 # 專案架構文件（Readme_Architecture）
 
-本專案為桌上型 Wake-on-LAN 開關機與即時效能監控系統，包含 Android 手機端 App 與 Go 單一行程系統匣主機端 Agent。
+本專案為 **Rouse** 桌上型 Wake-on-LAN 開關機與即時效能監控系統，包含 Android 手機端 App（`Rouse`）與 Go 單一行程系統匣主機端程式（`Rouse Host`）。
 
 ---
 
@@ -9,36 +9,36 @@
 - `README.md`：專案首頁說明（系統組成、需求、安裝、WOL 前置設定、已知限制與建置連結）。
 - `CHANGELOG.md`：版本變更紀錄。
 - `LICENSE`：MIT 授權條款。
-- `docs/wol-monitor-architecture.md`：系統整體架構設計文件。
-- `android/`：Android 手機 App 專案（Kotlin + WebView 本地離線 DeskPulse 淺紙白介面，minSdk 24）。
+- `docs/architecture.md`：系統整體架構設計文件。
+- `android/`：Android 手機 App 專案（Rouse，Kotlin + WebView 本地離線暖紙白介面，minSdk 24，`applicationId = "com.wol.rouse"`）。
 - `android/README.md`：Android App 編譯、`adb install -r` 安裝與配對指南。
-- `agent/`：Go 主機端單一行程系統匣程式（提供區網被動 HTTP API、按需效能監控與本機 QR Code 配對頁面；完整實作 Windows，並預留 macOS／Linux 跨平台結構）。
+- `agent/`：Go 主機端單一行程系統匣程式（Rouse Host，`rouse-host.exe`，提供區網被動 HTTP API、按需效能監控與本機 QR Code 配對頁面；完整實作 Windows，並預留 macOS／Linux 跨平台結構）。
 - `agent/README.md`：Go 環境、建置、跨平台驗證、Windows 安裝／從舊版升級／解除安裝、日誌與移植指南。
 
 ---
 
-## Android App（`android/`）
+## Android App（`android/`，Rouse）
 
 ### 建置與設定檔
-- `android/settings.gradle.kts`：Gradle 專案模組與 repository 設定。
+- `android/settings.gradle.kts`：Gradle 專案模組（`rootProject.name = "Rouse"`）與 repository 設定。
 - `android/build.gradle.kts`：Root Gradle plugin 宣告（AGP 與 kotlinx.serialization）。
 - `android/gradle.properties`：Gradle JVM、AndroidX 與 R 類別編譯設定。
 - `android/gradle/libs.versions.toml`：Version Catalog，鎖定 AGP、Kotlin、Activity/Lifecycle、Coroutines、DataStore、kotlinx.serialization、`zxing-android-embedded`（離線 QR 掃描）與 JUnit 版本（皆支援 `minSdk 24`）。
-- `android/app/build.gradle.kts`：`:app` 模組建置腳本（`minSdk 24`、`compileSdk 37`、`targetSdk 37`、`versionName = "0.0.0-prealpha"`、`versionCode = 1`）。
+- `android/app/build.gradle.kts`：`:app` 模組建置腳本（`namespace = "com.wol.rouse"`、`applicationId = "com.wol.rouse"`、`archivesName = "rouse-${versionName}"`、`minSdk 24`、`compileSdk 37`、`targetSdk 37`、`versionName = "0.0.0-prealpha"`、`versionCode = 1`）。
 - `android/app/src/main/AndroidManifest.xml`：宣告網路、Wi-Fi、Multicast、震動與相機權限、`usesCleartextTraffic="true"`、`MainActivity` 鎖定直向（`android:screenOrientation="portrait"`），以及標準 `LAUNCHER` 入口。
-- `android/app/src/main/res/`：App 名稱、淺紙白無標題列主題（`#EFEDE7`）、與主機端 `app.svg` 一致之暖紙白橘色電源符號 Android 7.x 相容 PNG 圖示（`mdpi`～`xxxhdpi`）與 API 26+ Adaptive Icon。
+- `android/app/src/main/res/`：App 名稱（`Rouse`）、淺紙白無標題列主題（`#EFEDE7`）、與主機端 `app.svg` 一致之暖紙白橘色電源符號 Android 7.x 相容 PNG 圖示（`mdpi`～`xxxhdpi`）與 API 26+ Adaptive Icon。
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
-- `index.html`：DeskPulse 暖紙白（`#EFEDE7`）離線直向介面（依 390×884 設計稿比例換算至 360×640，移除橫向版面），包含四個畫面與三個底部面板：
+- `index.html`：Rouse 暖紙白（`#EFEDE7`）離線直向介面（依 390×884 設計稿比例換算至 360×640，移除橫向版面），包含四個畫面與三個底部面板：
   - **主機列表**：固定頁首（標題「主機」＋右上「＋」）、2 欄正方形面板格狀排列（依狀態顯示右上動作鍵與左下 CPU 圓環／12 段開機進度環／「—」）、橫跨兩欄且位於出錯列下方的 5 秒自動消失錯誤卡片，以及無主機時的空狀態頁。
   - **主機詳情**：固定頁首（一律顯示返回箭頭，2 台以上於主機名稱旁顯示下拉箭頭供切換主機、僅 1 台時隱藏且不可點擊，右側齒輪進設定）、非在線狀態顯示中央大圓形電源鍵（`BOOTING` 外圈 16 段 SVG 進度環、`WAITING_LOGIN` 灰顯並附提示文字）、`ONLINE`／`SHUTTING_DOWN` 顯示圓角 CPU／GPU 20 格分段面板與細線分隔數據面板（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度），固定頁尾為 2 秒橫向填滿「長按關機」膠囊按鈕與 LED 狀態列（`SHUTTING_DOWN` 紅燈閃爍且面板降透明度）。
   - **主機設定**：固定頁首（返回＋主機名稱＋儲存圖示）、兩張圓角表單面板（API Key 採圓點遮蔽＋末 4 碼膠囊、眼睛切換與複製按鈕）、「重新掃描 QR Code」膠囊按鈕、預設收合之「進階選項」（即時更新解析 IP／最後 ping／最後 `/health`），以及底部「刪除此主機」。
   - **新增主機**：固定頁首（返回＋「新增主機」）、頂部「掃描 QR Code」膠囊按鈕、手動輸入表單（即時驗證與行內橘色錯誤文字，API Key 填寫後轉遮蔽膠囊），固定頁尾為「新增」按鈕。
   - **底部面板與提示**：以 div 遮罩實作「切換主機」、「關機確認」、「刪除確認」底部面板與一次性 Toast 提示。
-- `style.css`：集中於 `:root` 的 DeskPulse CSS 變數（色碼、圓角、間距、元件尺寸、字級皆依 `390×884` 設計稿像素量測定義）與純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），於 `<= 389px`（含 A3 `360×640`）以 `html { zoom: 0.923077; }` 整體等比例縮放；2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
+- `style.css`：集中於 `:root` 的 CSS 變數（色碼、圓角、間距、元件尺寸、字級皆依 `390×884` 設計稿像素量測定義）與純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），於 `<= 389px`（含 A3 `360×640`）以 `html { zoom: 0.923077; }` 整體等比例縮放；2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
 - `app.js`：純 ES5 前端邏輯，管理四畫面路由渲染、每主機錯誤卡片 5 秒自動關閉、`window.onHostMetrics(...)` 增量 DOM 更新（列表 CPU 圓環與詳細畫面 CPU／GPU／規格表皆不重建 DOM）、2 秒長按關機（提前放開即時取消）、QR 掃描自動填入與重複 MAC 更新／跨主機重掃防呆、設定頁與新增主機表單驗證，以及多主機 `AndroidBridge` 雙向通訊。
 
-### 應用程式碼（`android/app/src/main/java/com/wol/app/`）
+### 應用程式碼（`android/app/src/main/java/com/wol/rouse/`）
 - `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
 - `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 主機每 2 秒輪詢、主機列表對所有 `ONLINE` 主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；新增主機時若 MAC 與既有主機相同則改為更新並導向該主機詳情顯示一次性提示。
 - `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），支援 `ClearError` 事件與主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
@@ -51,7 +51,7 @@
 - `network/HostDiscovery.kt`：Android 網路層（`HostNetworkClient` / `AndroidHostNetworkClient`），負責偵測 Wi-Fi 子網與廣播位址、ARP 解析（先讀 `/proc/net/arp`，找不到才做子網 UDP 掃描再讀一次，且子網掃描最多每 60 秒一次）、`GET /health`（逾時 2 秒）、`/system/bin/ping -c 1 -W 1` ICMPv4 探測（解析 RTT ms）、`GET /metrics`（帶 `X-API-Key`，逾時 2 秒）與 `POST /power/shutdown`（帶 `X-API-Key`，逾時 3 秒）。
 - `data/Settings.kt`：DataStore 偏好設定儲存層（`Host`、`SettingsMigration` 與 `SettingsRepository`），以 `List<Host>` JSON 陣列持久化各主機固定 UUID `id`、名稱、MAC、固定 IP、廣播覆寫、API Key（相容遷移舊 `token` 欄位）、開機逾時（預設 90 秒）與快取 IP；讀取舊資料時自動補齊／去重 UUID、移除空白舊版佔位資料並寫回，提供依 MAC 去重新增／更新、依 `hostId` 修改／刪除／快取 IP 更新。
 
-### JVM 單元測試（`android/app/src/test/java/com/wol/app/`）
+### JVM 單元測試（`android/app/src/test/java/com/wol/rouse/`）
 - `data/SettingsMigrationTest.kt`：舊版缺 `id`／非 UUID／`token` 欄位遷移、重複 UUID 去重、空白舊佔位主機清理與冪等讀取測試。
 - `wol/MacAddressTest.kt`：MAC 位址解析、格式驗證、補齊前導 0 與正規化測試。
 - `wol/MagicPacketTest.kt`：Magic Packet 102-byte payload 結構與異常輸入測試。
@@ -64,17 +64,17 @@
 
 ---
 
-## Go 主機端系統匣 Agent（`agent/`）
+## Go 主機端系統匣程式（`agent/`，Rouse Host）
 
 ### 模組與入口
-- `agent/go.mod`、`agent/go.sum`：Go module 與依賴鎖定（`fyne.io/systray`、`gopsutil/v4`、`go-qrcode`、`lumberjack.v2`、`golang.org/x/sys`、`github.com/yusufpapurcu/wmi`、`github.com/go-ole/go-ole`）。
+- `agent/go.mod`、`agent/go.sum`：Go module（`rouse-host`）與依賴鎖定（`fyne.io/systray`、`gopsutil/v4`、`go-qrcode`、`lumberjack.v2`、`golang.org/x/sys`、`github.com/yusufpapurcu/wmi`、`github.com/go-ole/go-ole`）。
 - `agent/assets/icons/`：細線電源符號 SVG 原始檔（`app.svg` 無 LED；`tray_dark_ok/err.svg` 與 `tray_light_ok/err.svg` 附右下角綠 `#2E9E4F`／紅 `#C62828` LED），由 `agent/scripts/generate-icons.mjs` 轉換為多尺寸 `.ico`（16／20／24／32／48 px）、非 Windows `.png` 與執行檔圖示。
-- `agent/cmd/wolagent/main.go`：單一行程入口，處理維護子指令（`--init-config`、`--cleanup-legacy`、`--firewall add|remove`、`--quit`、`--fix <id|all>`、`--version`）與首次啟動自動開配對頁參數（`--open-pair`，開啟 `?first=1`）；正常啟動時設定 lumberjack 7 天輪替日誌（記錄版本號）、載入／遷移設定、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server（掛載 `PhoneTracker`）、本機配對 server（提供 API 狀態、手機連線資訊、WOL 檢查與一鍵提權修正、本機 `/quit`）、按需監控取樣器、開機單次 WOL 診斷（更新系統匣提示文字）與系統匣，並於退出時優雅關閉 HTTP server。
-- `agent/cmd/wolagent/winres/` 與 `.syso`：透過 `go-winres` 由 `app.svg` 轉換結果嵌入 Windows 執行檔電源圖示、版本號、manifest 與版本資訊。
+- `agent/cmd/rouse-host/main.go`：單一行程入口，處理維護子指令（`--init-config`、`--cleanup-legacy`、`--firewall add|remove`、`--quit`、`--fix <id|all>`、`--version`）與首次啟動自動開配對頁參數（`--open-pair`，開啟 `?first=1`）；正常啟動時設定 lumberjack 7 天輪替日誌（`%LOCALAPPDATA%\Rouse\logs\rouse-host.log`，記錄版本號）、載入／遷移設定（支援從舊版 Go `C:\ProgramData\WolAgent\config.json` 複製保留但不刪除舊檔，或遷移舊 `.NET` `appsettings.json`）、以 port `47800` 實作單一執行個體鎖（重複啟動時檢測 `/health` 決定開啟配對頁或顯示占用警告），協調啟動 API server（掛載 `PhoneTracker`）、本機配對 server（提供 API 狀態、手機連線資訊、WOL 檢查與一鍵提權修正、本機 `/quit`）、按需監控取樣器、開機單次 WOL 診斷（更新系統匣提示文字）與系統匣，並於退出時優雅關閉 HTTP server。
+- `agent/cmd/rouse-host/winres/` 與 `.syso`：透過 `go-winres` 由 `app.svg` 轉換結果嵌入 Windows 執行檔電源圖示、版本號、manifest 與版本資訊（`rouse-host.exe`、`Rouse Host`）。
 
 ### 內部套件（`agent/internal/`）
 - `internal/version/`：`version.go`、`version_test.go`，集中管理建置注入版本號（預設 `0.0.0-dev`）與 Windows 4 段數字版本換算。
-- `internal/admin/`：`admin.go`、`admin_windows.go`、`admin_other.go`、`admin_test.go`，實作 `--init-config`（保留既有設定或從舊版 `appsettings.json` 遷移後刪除舊檔）、`--cleanup-legacy`（停刪舊 `.NET` 服務與舊行程／登錄檔／舊檔案）、`--firewall add|remove`（以 `netsh` 建立／移除僅限私人網路的固定名稱 TCP 47800 與 ICMPv4 type 8 規則，先刪後加防重複）與 `--quit`（呼叫本機 `/quit` 並於 10 秒逾時後強制結束）；需管理員權限的子指令於權限不足時直接回報錯誤不觸發 UAC。
+- `internal/admin/`：`admin.go`、`admin_windows.go`、`admin_other.go`、`admin_test.go`，實作 `--init-config`（保留既有 `C:\ProgramData\Rouse\config.json`，或從舊版 Go `C:\ProgramData\WolAgent\config.json` 複製保留，或遷移舊 `.NET` `appsettings.json` 後刪除舊檔）、`--cleanup-legacy`（停刪舊 `.NET` 服務與舊行程、清除 Go 舊版行程／自動啟動項目／舊防火牆規則／舊開始功能表捷徑與舊安裝檔，並於確認新設定存在後刪除 `C:\ProgramData\WolAgent\`）、`--firewall add|remove`（以 `netsh` 先移除舊規則並建立／移除僅限私人網路的固定名稱 `Rouse Host (TCP 47800)` 與 `Rouse Host (ICMPv4 Echo)` 規則）與 `--quit`（呼叫本機 `/quit` 並於 10 秒逾時後強制結束 `rouse-host.exe` 與舊版行程）；需管理員權限的子指令於權限不足時直接回報錯誤不觸發 UAC。
 - `internal/diagnostics/`：`types.go`、`rules.go`、`diagnostics_windows.go`、`fix_windows.go`、`diagnostics_other.go`、`diagnostics_test.go`，以平台介面隔離實作 12 項 Windows WOL 與手機連線設定唯讀檢查（快速啟動、連線方式、配對 MAC、允許此裝置喚醒電腦、只允許 Magic 封包喚醒、Wake on Magic Packet、關機後 WOL、節能乙太網路、網路設定檔、防火牆規則、電源、BIOS 提醒；全程以一般使用者權限直接存取登錄檔、WMI、COM `HNetCfg.FwPolicy2` 與 Win32 `GetSystemPowerStatus`，不呼叫 PowerShell／cmd 子行程），並以集中關鍵字表提供 8 項可修正項目之 `--fix <id|all>` 實作與 `ShellExecuteExW("runas")` UAC 提權呼叫（取消 UAC 回傳 `ErrCancelled`）；非 Windows 平台回傳「不支援」但可正常編譯。
 - `internal/api/server.go`、`server_test.go`、`testdata/*.golden.json`：純被動 HTTP API（監聽 `0.0.0.0:47800`），提供 `GET /health`、`GET /metrics`、`POST /power/shutdown`、`POST /power/cancel`，以常數時間驗證 `X-API-Key`（相容舊 `X-Token`），內建記憶體內 `PhoneTracker` 記錄最後一次非 loopback 的 `/health` 或已驗證 `/metrics` 請求時間與來源 IP（不影響對外 API 行為），並附 golden file 與追蹤測試。
 - `internal/metrics/`：
@@ -85,14 +85,14 @@
   - `sampler.go`：每秒背景按需取樣器，30 秒無 `/metrics` 請求自動暫停，喚醒時等待首筆有效取樣（最多 1.5 秒）。
 - `internal/power/`：`power.go`、`power_windows.go`（`CREATE_NO_WINDOW` 執行 `shutdown /s /t 10` 與 `shutdown /a`）、`power_darwin.go`、`power_linux.go`（回傳 `ErrNotSupported`，API 回 `501`）。
 - `internal/netinfo/`：`netinfo.go`、`netinfo_test.go`，以 `net.Dial("udp", "8.8.8.8:53")` 找出對外介面並對應 `net.Interfaces()` 取得大寫 `:` 分隔 MAC，支援設定檔手動覆寫。
-- `internal/config/`：`config.go`、`paths_windows.go`（`C:\ProgramData\WolAgent\config.json` 與舊版 `C:\Program Files\WolAgent\appsettings.json` 遷移，並提供唯讀 `LoadReadOnly`）、`paths_darwin.go`、`paths_linux.go`、`config_test.go`。
-- `internal/pairing/`：`server.go`、`server_test.go` 與 `go:embed` 內嵌之離線 DeskPulse 暖紙白前端（`assets/pair.html`、`pair.css`、`pair.js`）；僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair`（全寬頁首含狀態與右側版本號；1280×800 兩欄垂直細線分隔，`< 900px` 轉單欄堆疊；左欄約 40% 為 220px 角標 QR Code／API 錯誤替代畫面與主機資訊表；右欄約 60% 上方為精簡「手機連線」列、下方為「WOL 檢查」大字摘要列含 5 秒內嵌修正回饋與「重新檢查／全部修正」、四組固定分類 `Windows 電源`／`網路卡`／`網路`／`硬體` 及未定義 ID 歸入 `其他`，全 ok 組自動收合、異常組預設展開並可手動切換，網卡資訊顯示於網路卡組展開首行，支援網卡中斷確認提示與 `#diagnostics` 捲動聚焦）、`/qr.png`（編碼 `{"apiKey","mac","hostname"}`）、`/status`（每 2 秒輪詢）、`GET /diagnostics`、`POST /diagnostics/fix`（強制檢查 loopback `RemoteAddr`、`Host` 與同源 `Origin` 防跨站請求）與僅限 loopback 的 `POST /quit`。
-- `internal/autostart/`：`autostart.go`、`autostart_windows.go`（搭配 `HKLM Run` 與 `HKCU StartupApproved\Run` 控制目前使用者開機啟動狀態）、`autostart_darwin.go`、`autostart_linux.go`（stub）。
-- `internal/tray/`：`tray.go`、`tray_test.go`、`theme_windows.go`（每 10 秒輪詢 `HKCU\...\Personalize\SystemUsesLightTheme` 自動切換深／淺工作列圖示）、`theme_other.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_{dark,light}_{ok,err}.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`；右鍵選單提供「顯示配對 QR Code」、「WOL 檢查」（導向 `/pair#diagnostics`）、「開啟日誌資料夾」、「開機時自動啟動」與「結束」，並依啟動時單次診斷結果於 Tooltip 附加需檢查項目數。
+- `internal/config/`：`config.go`、`paths_windows.go`（`C:\ProgramData\Rouse\config.json`、`%LOCALAPPDATA%\Rouse\logs\`、舊版 Go `C:\ProgramData\WolAgent\config.json` 與舊 `.NET` `appsettings.json` 遷移，並提供唯讀 `LoadReadOnly`）、`paths_darwin.go`、`paths_linux.go`、`config_test.go`。
+- `internal/pairing/`：`server.go`、`server_test.go` 與 `go:embed` 內嵌之離線暖紙白前端（`assets/pair.html`、`pair.css`、`pair.js`）；僅監聽 `127.0.0.1:47802`（不開防火牆），提供 `/pair`（標題與頁首顯示 `Rouse Host`；全寬頁首含狀態與右側版本號；1280×800 兩欄垂直細線分隔，`< 900px` 轉單欄堆疊；左欄約 40% 為 220px 角標 QR Code／API 錯誤替代畫面與主機資訊表；右欄約 60% 上方為精簡「手機連線」列、下方為「WOL 檢查」大字摘要列含 5 秒內嵌修正回饋與「重新檢查／全部修正」、四組固定分類 `Windows 電源`／`網路卡`／`網路`／`硬體` 及未定義 ID 歸入 `其他`，全 ok 組自動收合、異常組預設展開並可手動切換，網卡資訊顯示於網路卡組展開首行，支援網卡中斷確認提示與 `#diagnostics` 捲動聚焦）、`/qr.png`（編碼 `{"apiKey","mac","hostname"}`）、`/status`（每 2 秒輪詢）、`GET /diagnostics`、`POST /diagnostics/fix`（強制檢查 loopback `RemoteAddr`、`Host` 與同源 `Origin` 防跨站請求）與僅限 loopback 的 `POST /quit`。
+- `internal/autostart/`：`autostart.go`、`autostart_windows.go`（搭配 `HKLM Run\RouseHost` 與 `HKCU StartupApproved\Run\RouseHost` 控制目前使用者開機啟動狀態）、`autostart_darwin.go`、`autostart_linux.go`（stub）。
+- `internal/tray/`：`tray.go`、`tray_test.go`、`theme_windows.go`（每 10 秒輪詢 `HKCU\...\Personalize\SystemUsesLightTheme` 自動切換深／淺工作列圖示）、`theme_other.go`、`icons_windows.go`、`icons_other.go`、`assets/icon_{dark,light}_{ok,err}.ico|png`、`dialog_windows.go`（`MessageBoxW` 退出確認與警告，標題 `Rouse Host`）、`dialog_other.go`、`open_windows.go`、`open_darwin.go`、`open_linux.go`；右鍵選單提供「顯示配對 QR Code」、「WOL 檢查」（導向 `/pair#diagnostics`）、「開啟日誌資料夾」、「開機時自動啟動」與「結束」，並依啟動時單次診斷結果於 Tooltip 附加需檢查項目數。
 
 ### Windows 安裝檔建置（`agent/installer/`）
-- `wolagent.iss`：Inno Setup 6 全機安裝腳本（固定 `AppId`、安裝至 `C:\Program Files\WolAgent\`），呼叫 `wolagent.exe` 子指令執行 `--quit`、`--cleanup-legacy`、`--init-config`、`--firewall add|remove`，寫入 `HKLM Run` 與開始功能表捷徑、完成頁以目前使用者身分啟動（首次安裝帶 `--open-pair` 自動開配對頁），解除安裝時分別詢問是否保留設定與日誌。
+- `rouse-host.iss`：Inno Setup 6 全機安裝腳本（沿用既有 `AppId`、`UsePreviousAppDir=no`、安裝至 `C:\Program Files\Rouse\`），呼叫 `rouse-host.exe` 子指令執行 `--quit`、`--init-config`、`--cleanup-legacy`、`--firewall add|remove`，寫入 `HKLM Run\RouseHost` 與開始功能表捷徑、完成頁以目前使用者身分啟動（首次安裝帶 `--open-pair` 自動開配對頁），解除安裝時分別詢問是否保留 `C:\ProgramData\Rouse\` 設定（含 API Key）與 `%LOCALAPPDATA%\Rouse\logs` 日誌。
 - `languages/ChineseTraditional.isl`：Inno Setup 官方社群維護之繁體中文語系檔（來源 `jrsoftware/issrc`）。
-- `wolagent-setup.ico`：由 `agent/scripts/generate-icons.mjs` 自 `app.svg` 產生的安裝檔圖示。
-- `build-installer.ps1`：讀取 git tag 版本號（預設 `0.0.0-dev`），依序產生圖示、嵌入版本與圖示、執行 `go test` 與建置 `wolagent.exe`，再呼叫 `ISCC.exe` 輸出 `dist/WolAgent-Setup-<版本>.exe`。
+- `rouse-host-setup.ico`：由 `agent/scripts/generate-icons.mjs` 自 `app.svg` 產生的安裝檔圖示。
+- `build-installer.ps1`：讀取 git tag 版本號（預設 `0.0.0-dev`），依序產生圖示、嵌入版本與圖示、執行 `go test` 與建置 `rouse-host.exe`，再呼叫 `ISCC.exe` 輸出 `dist/RouseHost-Setup-<版本>.exe`。
 - `agent/README.md`：Go 與 Inno Setup 6 建置安裝檔、發佈新版本（打 tag → 建置）、安裝／升級／解除安裝、子指令與跨平台移植指南。

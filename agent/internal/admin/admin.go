@@ -8,21 +8,28 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"wolagent/internal/config"
+	"rouse-host/internal/config"
 )
 
 const (
-	FirewallHTTPRuleName = "WolAgent HTTP (TCP 47800)"
-	FirewallICMPRuleName = "WolAgent Ping (ICMPv4 Echo)"
+	FirewallHTTPRuleName = "Rouse Host (TCP 47800)"
+	FirewallICMPRuleName = "Rouse Host (ICMPv4 Echo)"
 	LegacyServiceName    = "WolAgent"
-	RunValueName         = "WolAgent"
+	RunValueName         = "RouseHost"
+	LegacyRunValueName   = "WolAgent"
 	LegacyGuiRunName     = "WolAgentGui"
 )
 
 var (
-	ErrNotSupported    = errors.New("not supported on this platform")
-	ErrAdminRequired   = errors.New("需要系統管理員權限才能執行此操作")
+	ErrNotSupported         = errors.New("not supported on this platform")
+	ErrAdminRequired        = errors.New("需要系統管理員權限才能執行此操作")
+	LegacyFirewallRuleNames = []string{
+		"WolAgent HTTP (TCP 47800)",
+		"WolAgent Ping (ICMPv4 Echo)",
+	}
 	legacyInstallFiles = []string{
+		"wolagent.exe",
+		"WolAgent.exe",
 		"WolAgentGui.exe",
 		"WolAgent.pdb",
 		"WolAgentGui.pdb",
@@ -93,33 +100,43 @@ func BuildFirewallRuleSpecs(port int, programPath string) []FirewallRuleSpec {
 	}
 }
 
-// InitConfig creates or preserves configPath, migrates legacyPath if configPath does not exist,
-// and deletes legacyPath once configPath is safely written.
-func InitConfig(configPath, legacyPath string, logger *slog.Logger) (config.Config, bool, error) {
+// InitConfig creates or preserves configPath, migrates legacyDotNetPath if configPath does not exist,
+// and deletes legacyDotNetPath once configPath is safely written.
+func InitConfig(configPath, legacyDotNetPath string, logger *slog.Logger) (config.Config, bool, error) {
+	cfg, source, err := InitConfigWithLegacyGo(configPath, "", legacyDotNetPath, logger)
+	return cfg, source != config.MigrationNone, err
+}
+
+// InitConfigWithLegacyGo creates or preserves configPath, trying legacyGoPath first
+// (preserving the old file for --cleanup-legacy) and then legacyDotNetPath (deleting appsettings.json afterwards).
+func InitConfigWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string, logger *slog.Logger) (config.Config, string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	cfg, migrated, err := config.LoadOrInit(configPath, legacyPath)
+	cfg, source, err := config.LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath)
 	if err != nil {
-		return config.Config{}, false, fmt.Errorf("init config: %w", err)
+		return config.Config{}, config.MigrationNone, fmt.Errorf("init config: %w", err)
 	}
 
-	if legacyPath != "" {
-		if _, statErr := os.Stat(legacyPath); statErr == nil {
-			if rmErr := os.Remove(legacyPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				logger.Warn("failed to remove migrated legacy appsettings.json", "path", legacyPath, "err", rmErr)
+	if source == config.MigrationLegacyGo {
+		logger.Info("copied legacy WolAgent config to Rouse config", "from", legacyGoPath, "to", configPath)
+	}
+
+	if legacyDotNetPath != "" {
+		if _, statErr := os.Stat(legacyDotNetPath); statErr == nil {
+			if rmErr := os.Remove(legacyDotNetPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				logger.Warn("failed to remove migrated legacy appsettings.json", "path", legacyDotNetPath, "err", rmErr)
 			} else {
-				logger.Info("removed legacy appsettings.json after config init", "path", legacyPath)
+				logger.Info("removed legacy appsettings.json after config init", "path", legacyDotNetPath)
 			}
 		}
 	}
 
-	return cfg, migrated, nil
+	return cfg, source, nil
 }
 
-// RemoveLegacyFiles removes legacy .NET artifacts inside installDir while keeping
-// wolagent.exe and appsettings.json (appsettings.json is removed by InitConfig after migration).
+// RemoveLegacyFiles removes legacy .NET and Go WolAgent binaries/artifacts inside installDir.
 func RemoveLegacyFiles(installDir string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -138,4 +155,29 @@ func RemoveLegacyFiles(installDir string, logger *slog.Logger) error {
 		logger.Info("removed legacy file", "path", p)
 	}
 	return nil
+}
+
+// RemoveLegacyGoConfigDir removes legacyGoDir (e.g. C:\ProgramData\WolAgent) ONLY when
+// newConfigPath (C:\ProgramData\Rouse\config.json) already exists and is readable.
+func RemoveLegacyGoConfigDir(newConfigPath, legacyGoDir string, logger *slog.Logger) (bool, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if newConfigPath == "" || legacyGoDir == "" {
+		return false, nil
+	}
+	if _, err := os.Stat(legacyGoDir); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	info, err := os.Stat(newConfigPath)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		logger.Warn("skipping removal of legacy WolAgent config dir because new Rouse config does not exist",
+			"newConfig", newConfigPath, "legacyDir", legacyGoDir)
+		return false, nil
+	}
+	if err := os.RemoveAll(legacyGoDir); err != nil {
+		return false, fmt.Errorf("remove legacy config dir %s: %w", legacyGoDir, err)
+	}
+	logger.Info("removed legacy WolAgent config dir", "path", legacyGoDir)
+	return true, nil
 }

@@ -11,10 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"wolagent/internal/netinfo"
+	"rouse-host/internal/netinfo"
 )
 
-const DefaultPort = 47800
+const (
+	DefaultPort = 47800
+
+	MigrationNone         = ""
+	MigrationLegacyGo     = "wolagent-config"
+	MigrationLegacyDotNet = "legacy-appsettings"
+)
 
 type Config struct {
 	APIKey string `json:"apiKey"`
@@ -51,13 +57,22 @@ func LoadReadOnly(configPath string) (Config, error) {
 	return cfg, nil
 }
 
-// LoadOrInit loads configPath if present; otherwise migrates legacyPath if it exists,
+// LoadOrInit loads configPath if present; otherwise migrates legacyDotNetPath if it exists,
 // or creates a fresh configuration with a generated API key.
-func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err error) {
+func LoadOrInit(configPath, legacyDotNetPath string) (cfg Config, migrated bool, err error) {
+	cfg, source, err := LoadOrInitWithLegacyGo(configPath, "", legacyDotNetPath)
+	return cfg, source != MigrationNone, err
+}
+
+// LoadOrInitWithLegacyGo loads configPath if present; otherwise tries copying from
+// legacyGoPath (C:\ProgramData\WolAgent\config.json, preserving APIKey/MAC/Port without
+// deleting the old file), then falls back to legacyDotNetPath (appsettings.json),
+// or initializes a new configuration with a generated API key.
+func LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string) (cfg Config, migrationSource string, err error) {
 	data, readErr := os.ReadFile(configPath)
 	if readErr == nil {
 		if err := json.Unmarshal(stripUTF8BOM(data), &cfg); err != nil {
-			return Config{}, false, fmt.Errorf("parse config %s: %w", configPath, err)
+			return Config{}, MigrationNone, fmt.Errorf("parse config %s: %w", configPath, err)
 		}
 		changed := false
 		if cfg.Port <= 0 || cfg.Port > 65535 {
@@ -68,7 +83,7 @@ func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err e
 		if cfg.APIKey == "" {
 			key, err := GenerateAPIKey()
 			if err != nil {
-				return Config{}, false, err
+				return Config{}, MigrationNone, err
 			}
 			cfg.APIKey = key
 			changed = true
@@ -82,17 +97,39 @@ func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err e
 		if changed {
 			_ = Save(configPath, cfg)
 		}
-		return cfg, false, nil
+		return cfg, MigrationNone, nil
 	}
 
 	if !errors.Is(readErr, os.ErrNotExist) {
-		return Config{}, false, fmt.Errorf("read config %s: %w", configPath, readErr)
+		return Config{}, MigrationNone, fmt.Errorf("read config %s: %w", configPath, readErr)
 	}
 
-	// Config does not exist yet: try migrating legacy .NET appsettings.json first.
 	cfg = Config{Port: DefaultPort}
-	if legacyPath != "" {
-		if legacyData, lErr := os.ReadFile(legacyPath); lErr == nil {
+
+	// 1. Try copying legacy Go WolAgent config.json (do NOT delete old file here).
+	if legacyGoPath != "" {
+		if legacyData, lErr := os.ReadFile(legacyGoPath); lErr == nil {
+			var oldCfg Config
+			if jErr := json.Unmarshal(stripUTF8BOM(legacyData), &oldCfg); jErr == nil {
+				if oldCfg.Port > 0 && oldCfg.Port <= 65535 {
+					cfg.Port = oldCfg.Port
+				}
+				cfg.APIKey = strings.TrimSpace(oldCfg.APIKey)
+				if m := strings.TrimSpace(oldCfg.MAC); m != "" {
+					if norm, nErr := netinfo.NormalizeMAC(m); nErr == nil {
+						cfg.MAC = norm
+					} else {
+						cfg.MAC = m
+					}
+				}
+				migrationSource = MigrationLegacyGo
+			}
+		}
+	}
+
+	// 2. Fall back to legacy .NET appsettings.json.
+	if migrationSource == MigrationNone && legacyDotNetPath != "" {
+		if legacyData, lErr := os.ReadFile(legacyDotNetPath); lErr == nil {
 			var legacy legacyAppSettings
 			if jErr := json.Unmarshal(stripUTF8BOM(legacyData), &legacy); jErr == nil {
 				if legacy.Port > 0 && legacy.Port <= 65535 {
@@ -109,7 +146,7 @@ func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err e
 						cfg.MAC = m
 					}
 				}
-				migrated = true
+				migrationSource = MigrationLegacyDotNet
 			}
 		}
 	}
@@ -117,15 +154,15 @@ func LoadOrInit(configPath, legacyPath string) (cfg Config, migrated bool, err e
 	if cfg.APIKey == "" {
 		key, err := GenerateAPIKey()
 		if err != nil {
-			return Config{}, false, err
+			return Config{}, migrationSource, err
 		}
 		cfg.APIKey = key
 	}
 
 	if err := Save(configPath, cfg); err != nil {
-		return cfg, migrated, fmt.Errorf("save initial config %s: %w", configPath, err)
+		return cfg, migrationSource, fmt.Errorf("save initial config %s: %w", configPath, err)
 	}
-	return cfg, migrated, nil
+	return cfg, migrationSource, nil
 }
 
 func Save(configPath string, cfg Config) error {

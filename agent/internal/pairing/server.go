@@ -19,8 +19,8 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 
-	"wolagent/internal/diagnostics"
-	"wolagent/internal/version"
+	"rouse-host/internal/diagnostics"
+	"rouse-host/internal/version"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 )
 
 // Version is injected at build time via:
-// -ldflags "-X wolagent/internal/version.Version=1.2.0"
+// -ldflags "-X rouse-host/internal/version.Version=1.2.0"
 var Version = "0.0.0-dev"
 
 // Clean returns the version string without a leading "v".

@@ -9,7 +9,15 @@ import (
 
 func DefaultConfigPath() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "wolagent", "config.json")
+	return filepath.Join(home, ".config", "rouse-host", "config.json")
+}
+
+func LegacyGoConfigDir() string {
+	return ""
+}
+
+func LegacyGoConfigPath() string {
+	return ""
 }
 
 func LegacyAppSettingsPath() string {
@@ -18,5 +26,5 @@ func LegacyAppSettingsPath() string {
 
 func DefaultLogDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "wolagent", "logs")
+	return filepath.Join(home, ".local", "share", "rouse-host", "logs")
 }

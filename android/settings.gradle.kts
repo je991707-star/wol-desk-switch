@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "WolPowerButton"
+rootProject.name = "Rouse"
 include(":app")

@@ -4,17 +4,21 @@ plugins {
 }
 
 android {
-    namespace = "com.wol.app"
+    namespace = "com.wol.rouse"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.wol.app"
+        applicationId = "com.wol.rouse"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
         versionName = "0.0.0-prealpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    base {
+        archivesName.set("rouse-${defaultConfig.versionName}")
     }
 
     buildTypes {

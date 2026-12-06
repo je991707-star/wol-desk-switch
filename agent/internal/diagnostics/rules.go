@@ -256,17 +256,17 @@ func EvaluateNetProfileCategory(category uint32, profileName string) CheckItem {
 	case 1:
 		item.Status = StatusOK
 		item.Current = "私人" + nameSuffix
-		item.Detail = "目前網路設定檔為「私人」，WolAgent 的區網防火牆規則可正常生效。"
+		item.Detail = "目前網路設定檔為「私人」，Rouse Host 的區網防火牆規則可正常生效。"
 		item.Fixable = false
 	case 0:
 		item.Status = StatusFail
 		item.Current = "公用" + nameSuffix
-		item.Detail = "WolAgent 防火牆規則僅允許「私人」網路。在「公用」網路下手機將無法連線至 port 47800 或 ping 通主機。"
+		item.Detail = "Rouse Host 防火牆規則僅允許「私人」網路。在「公用」網路下手機將無法連線至 port 47800 或 ping 通主機。"
 		item.Fixable = true
 	case 2:
 		item.Status = StatusWarn
 		item.Current = "網域" + nameSuffix
-		item.Detail = "目前為網域網路設定檔（由 AD 管理）；WolAgent 防火牆規則預設僅套用至「私人」設定檔，請確認手機可否連線。"
+		item.Detail = "目前為網域網路設定檔（由 AD 管理）；Rouse Host 防火牆規則預設僅套用至「私人」設定檔，請確認手機可否連線。"
 		item.Fixable = false
 	default:
 		item.Status = StatusUnknown

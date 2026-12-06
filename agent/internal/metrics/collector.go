@@ -12,7 +12,7 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 	gnet "github.com/shirou/gopsutil/v4/net"
 
-	"wolagent/internal/netinfo"
+	"rouse-host/internal/netinfo"
 )
 
 type Collector interface {

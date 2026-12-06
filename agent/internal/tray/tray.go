@@ -10,7 +10,7 @@ import (
 
 	"fyne.io/systray"
 
-	"wolagent/internal/autostart"
+	"rouse-host/internal/autostart"
 )
 
 const themePollInterval = 10 * time.Second
@@ -56,11 +56,11 @@ func applyIconAndTooltipLocked() {
 	isErr := trayErrText != ""
 	systray.SetIcon(selectIcon(trayIsLight, isErr))
 	if isErr {
-		systray.SetTooltip(fmt.Sprintf("WolAgent：錯誤（%s）", trayErrText))
+		systray.SetTooltip(fmt.Sprintf("Rouse Host：錯誤（%s）", trayErrText))
 	} else if trayWarnCount > 0 {
-		systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）（%d 項設定需要檢查）", trayPort, trayWarnCount))
+		systray.SetTooltip(fmt.Sprintf("Rouse Host：執行中（port %d）（%d 項設定需要檢查）", trayPort, trayWarnCount))
 	} else {
-		systray.SetTooltip(fmt.Sprintf("WolAgent：執行中（port %d）", trayPort))
+		systray.SetTooltip(fmt.Sprintf("Rouse Host：執行中（port %d）", trayPort))
 	}
 }
 
@@ -114,8 +114,8 @@ func Run(opts Options) {
 
 		mPair := systray.AddMenuItem("顯示配對 QR Code", "在瀏覽器開啟本機配對頁面")
 		mDiag := systray.AddMenuItem("WOL 檢查", "檢查 Windows WOL 與手機連線設定")
-		mLogs := systray.AddMenuItem("開啟日誌資料夾", "開啟 WolAgent 日誌目錄")
-		mAuto := systray.AddMenuItemCheckbox("開機時自動啟動", "登入時自動啟動 WolAgent", false)
+		mLogs := systray.AddMenuItem("開啟日誌資料夾", "開啟 Rouse Host 日誌目錄")
+		mAuto := systray.AddMenuItemCheckbox("開機時自動啟動", "登入時自動啟動 Rouse Host", false)
 
 		enabled, err := autostart.IsEnabled()
 		if err != nil {
@@ -129,7 +129,7 @@ func Run(opts Options) {
 		}
 
 		systray.AddSeparator()
-		mQuit := systray.AddMenuItem("結束", "關閉 WolAgent")
+		mQuit := systray.AddMenuItem("結束", "關閉 Rouse Host")
 
 		go func() {
 			for {

@@ -12,7 +12,19 @@ func DefaultConfigPath() string {
 	if base == "" {
 		base = `C:\ProgramData`
 	}
-	return filepath.Join(base, "WolAgent", "config.json")
+	return filepath.Join(base, "Rouse", "config.json")
+}
+
+func LegacyGoConfigDir() string {
+	base := os.Getenv("PROGRAMDATA")
+	if base == "" {
+		base = `C:\ProgramData`
+	}
+	return filepath.Join(base, "WolAgent")
+}
+
+func LegacyGoConfigPath() string {
+	return filepath.Join(LegacyGoConfigDir(), "config.json")
 }
 
 func LegacyAppSettingsPath() string {
@@ -32,5 +44,5 @@ func DefaultLogDir() string {
 			localAppData = `C:\ProgramData`
 		}
 	}
-	return filepath.Join(localAppData, "WolAgent", "logs")
+	return filepath.Join(localAppData, "Rouse", "logs")
 }

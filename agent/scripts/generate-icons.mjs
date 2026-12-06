@@ -11,7 +11,7 @@ const REPO_DIR = path.resolve(AGENT_DIR, '..');
 
 const SVG_DIR = path.join(AGENT_DIR, 'assets', 'icons');
 const TRAY_OUT = path.join(AGENT_DIR, 'internal', 'tray', 'assets');
-const WINRES_OUT = path.join(AGENT_DIR, 'cmd', 'wolagent', 'winres');
+const WINRES_OUT = path.join(AGENT_DIR, 'cmd', 'rouse-host', 'winres');
 const INSTALLER_OUT = path.join(AGENT_DIR, 'installer');
 const ANDROID_RES_DIR = path.join(REPO_DIR, 'android', 'app', 'src', 'main', 'res');
 const PREVIEW_OUT = path.join(REPO_DIR, 'docs', 'design', 'compare-windows');
@@ -194,8 +194,8 @@ try {
     renderedPngs.app[size] = png;
   }
   fs.writeFileSync(path.join(WINRES_OUT, 'icon.png'), renderedPngs.app[256]);
-  fs.writeFileSync(path.join(INSTALLER_OUT, 'wolagent-setup.ico'), packIco(appFrames));
-  console.log(`Generated winres/icon.png (256px) + installer/wolagent-setup.ico (${APP_SIZES.join(',')}px)`);
+  fs.writeFileSync(path.join(INSTALLER_OUT, 'rouse-host-setup.ico'), packIco(appFrames));
+  console.log(`Generated winres/icon.png (256px) + installer/rouse-host-setup.ico (${APP_SIZES.join(',')}px)`);
 
   // 2b. Android launcher icons (from the same app.svg)
   if (fs.existsSync(ANDROID_RES_DIR)) {
@@ -243,7 +243,7 @@ try {
     .light .tray-strip { background: #E7E7E7; }
     img { image-rendering: auto; display: block; }
   </style></head><body>
-    <h1>WolAgent 系統匣與執行檔圖示預覽（16px / 32px）</h1>
+    <h1>Rouse Host 系統匣與執行檔圖示預覽（16px / 32px）</h1>
     <p>來源：agent/assets/icons/*.svg → 多尺寸 .ico（16 / 20 / 24 / 32 / 48 px）</p>
     <div class="grid">
       <div class="panel dark">

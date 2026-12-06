@@ -1,15 +1,15 @@
-# WOL 開機鍵（Android App）
+# Rouse（Android App）
 
-專為閒置 Android 7.x 手機（如 InFocus A3）設計的桌上型 Wake-on-LAN 開關機與即時效能監控 App。
+專為閒置 Android 7.x 手機（如 InFocus A3）設計的桌上型 Wake-on-LAN 開關機與即時效能監控 App，支援多台主機管理。
 
+- **應用程式 ID**：`com.wol.rouse`
 - **最低系統版本**：Android 7.0（`minSdk = 24`）
-- **介面**：淺暖灰白 HTML + 純 Flexbox CSS + ES5 JS + 原生 Canvas 2D（WebView 本地載入，掩蓋老舊 LCD 亮點）
+- **介面**：暖紙白（`#EFEDE7`）離線直向 HTML + 純 Flexbox CSS + ES5 JS + Inline SVG（WebView 本地載入，相容 Chrome 51，零外部依賴）
 - **核心功能**：
-  - 離線／開機中／關機中顯示單一大按鈕：「開機」「開機中…」「關機中…」
-  - 主機在線（`ONLINE`）且 App 在前景時，每 2 秒抓取 `GET http://<ip>:47800/metrics`（帶 `X-API-Key`，逾時 2 秒）顯示即時效能監控（CPU／GPU 百分比與 60 筆折線圖、記憶體、顯示記憶體、GPU 溫度、各固定磁碟、網路下載／上傳、開機時間），直向與橫向皆免捲動
-  - 頂部保留縮小版「長按關機」（長按 2 秒 + 確認對話框）與「設定」按鈕
-  - 離開 `ONLINE` 或 App 切至背景（`onStop`）立即停止抓取 `/metrics`；`/metrics` 失敗不影響開關機狀態機
-  - 設定頁內建離線 QR Code 掃描（自動填入 API Key 與 MAC）、固定 IP 與 `/proc/net/arp` 解析除錯資訊
+  - 首頁一律顯示主機列表（2 欄正方形面板，單台顯示於左上第一格），點擊進入主機詳情；2 台以上可由頁首切換主機
+  - 離線／開機中／等待登入／關機中顯示對應電源鍵與進度環，主機在線（`ONLINE`）且前景時顯示 CPU／GPU 20 格分段長條與即時數據，底部為 2 秒長按關機鍵
+  - 詳情頁每 2 秒、列表頁每 5 秒對 `ONLINE` 主機抓取 `GET http://<ip>:47800/metrics`（帶 `X-API-Key`）；離開前景或進入設定／新增頁立即停止輪詢
+  - 新增主機與主機設定頁內建離線 QR Code 掃描（自動填入 API Key、MAC 與主機名稱；重複 MAC 自動更新既有主機）、固定 IP 與 ARP 解析診斷資訊
 
 ---
 
@@ -31,7 +31,7 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 編譯完成後 APK 位於：
 
 ```text
-android/app/build/outputs/apk/debug/app-debug.apk
+android/app/build/outputs/apk/debug/rouse-0.0.0-prealpha-debug.apk
 ```
 
 ---
@@ -40,14 +40,13 @@ android/app/build/outputs/apk/debug/app-debug.apk
 
 ```powershell
 adb devices
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/debug/rouse-0.0.0-prealpha-debug.apk
 ```
 
 ---
 
 ## 3. 設定與配對
 
-1. 點擊主畫面右上角 **「設定」** 按鈕進入設定頁。
-2. 在 Windows 開啟 `WolAgentGui.exe`（位於 `C:\Program Files\WolAgent\WolAgentGui.exe`）。
-3. 在手機設定頁點 API Key 旁的 **「掃描 QR」** 對準 QR Code，自動填入 **API Key** 與 **MAC 位址** 後按 **「儲存」**。
-4. 主機在線後即自動切換為效能監控畫面；直放與橫放手機皆會自動排版且不需捲動。
+1. 在 Windows 端啟動 **Rouse Host**，於系統匣右鍵點選 **「顯示配對 QR Code」**（或開啟 `http://127.0.0.1:47802/pair`）。
+2. 在手機開啟 **Rouse**，點選右上角 **「＋」**（新增主機）→ 點選 **「掃描 QR Code」**。
+3. 對準電腦螢幕上的 QR Code，自動填入 **主機名稱**、**MAC 位址** 與 **API Key** 後按 **「新增」** 即可完成配對。

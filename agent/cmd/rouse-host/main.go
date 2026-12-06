@@ -1,0 +1,367 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/host"
+	"gopkg.in/natefinch/lumberjack.v2"
+
+	"rouse-host/internal/admin"
+	"rouse-host/internal/api"
+	"rouse-host/internal/config"
+	"rouse-host/internal/diagnostics"
+	"rouse-host/internal/metrics"
+	"rouse-host/internal/netinfo"
+	"rouse-host/internal/pairing"
+	"rouse-host/internal/power"
+	"rouse-host/internal/tray"
+	"rouse-host/internal/version"
+)
+
+func main() {
+	logDir := config.DefaultLogDir()
+	_ = os.MkdirAll(logDir, 0o755)
+	logWriter := &lumberjack.Logger{
+		Filename:   filepath.Join(logDir, "rouse-host.log"),
+		MaxSize:    10, // MB
+		MaxBackups: 7,
+		MaxAge:     7, // days
+		Compress:   false,
+	}
+	defer logWriter.Close()
+
+	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+	slog.SetDefault(logger)
+
+	// Handle one-shot CLI subcommands before starting HTTP servers or system tray.
+	if handled, exitCode := dispatchSubcommand(os.Args[1:], logger); handled {
+		_ = logWriter.Close()
+		os.Exit(exitCode)
+	}
+
+	openPairOnStart := hasFlag(os.Args[1:], "--open-pair")
+	logger.Info("Rouse Host starting", "version", version.Clean(version.Version), "pid", os.Getpid())
+
+	cfgPath := config.DefaultConfigPath()
+	cfg, migrationSource, err := config.LoadOrInitWithLegacyGo(
+		cfgPath,
+		config.LegacyGoConfigPath(),
+		config.LegacyAppSettingsPath(),
+	)
+	if err != nil {
+		logger.Error("load config failed", "path", cfgPath, "err", err)
+		tray.ShowWarning("Rouse Host 啟動失敗", fmt.Sprintf("無法讀取設定檔：%v", err))
+		os.Exit(1)
+	}
+	switch migrationSource {
+	case config.MigrationLegacyGo:
+		logger.Info("copied legacy WolAgent config.json to Rouse config.json", "from", config.LegacyGoConfigPath(), "to", cfgPath)
+	case config.MigrationLegacyDotNet:
+		logger.Info("migrated legacy appsettings.json to config.json", "path", cfgPath)
+	}
+
+	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Port)
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		handlePortInUse(cfg.Port, logger)
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	collector := metrics.NewSystemCollector(cfg.MAC, logger)
+	sampler := metrics.NewSampler(collector, logger)
+	go sampler.Run(ctx)
+
+	hostname, _ := os.Hostname()
+	resolveMAC := func() string {
+		info, err := netinfo.ResolvePrimary(cfg.MAC)
+		if err != nil {
+			logger.Warn("resolve primary MAC failed", "err", err)
+			return ""
+		}
+		return info.MAC
+	}
+
+	phoneTracker := api.NewPhoneTracker()
+
+	var apiStateMu sync.RWMutex
+	apiRunning := true
+	apiErrMsg := ""
+
+	apiHandler := api.NewHandler(api.Dependencies{
+		APIKey: cfg.APIKey,
+		HealthProvider: func(rctx context.Context) api.HealthResponse {
+			up, _ := host.UptimeWithContext(rctx)
+			return api.HealthResponse{
+				Hostname:  hostname,
+				MAC:       resolveMAC(),
+				UptimeSec: int64(up),
+			}
+		},
+		Metrics:      sampler,
+		Power:        power.NewController(),
+		PhoneTracker: phoneTracker,
+		Logger:       logger,
+	})
+
+	apiServer := &http.Server{
+		Handler:           apiHandler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		logger.Info("Rouse Host HTTP API listening", "addr", listenAddr)
+		if sErr := apiServer.Serve(ln); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+			logger.Error("HTTP API server error", "err", sErr)
+			apiStateMu.Lock()
+			apiRunning = false
+			apiErrMsg = sErr.Error()
+			apiStateMu.Unlock()
+			tray.SetErrorState(sErr.Error())
+		}
+	}()
+
+	var pairServer *pairing.Server
+	var shutdownOnce sync.Once
+	shutdownAll := func() {
+		shutdownOnce.Do(func() {
+			logger.Info("shutting down servers")
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer shutCancel()
+			_ = apiServer.Shutdown(shutCtx)
+			if pairServer != nil {
+				_ = pairServer.Shutdown(shutCtx)
+			}
+			cancel()
+		})
+	}
+
+	diagChecker := diagnostics.NewChecker(cfg.MAC, logger)
+
+	pairServer = pairing.NewServer(pairing.Options{
+		InfoProvider: func() pairing.Info {
+			return pairing.Info{
+				APIKey:   cfg.APIKey,
+				MAC:      resolveMAC(),
+				Hostname: hostname,
+			}
+		},
+		StatusProvider: func() pairing.Status {
+			apiStateMu.RLock()
+			running := apiRunning
+			errMsg := apiErrMsg
+			apiStateMu.RUnlock()
+
+			lastSeen, lastIP := phoneTracker.Last()
+			var seenPtr *string
+			if !lastSeen.IsZero() {
+				s := lastSeen.UTC().Format(time.RFC3339)
+				seenPtr = &s
+			}
+			return pairing.Status{
+				APIRunning:    running,
+				Port:          cfg.Port,
+				Error:         errMsg,
+				LastPhoneSeen: seenPtr,
+				LastPhoneIP:   lastIP,
+			}
+		},
+		DiagChecker: diagChecker,
+		DiagFixer: func(fctx context.Context, id string) error {
+			return diagnostics.LaunchElevatedFix(fctx, id, logger)
+		},
+		OnDiagUpdated: func(rep diagnostics.Report) {
+			if rep.Supported {
+				tray.SetWarningCount(rep.FailCount)
+			}
+		},
+		OnQuit: func() {
+			logger.Info("received loopback /quit request; shutting down")
+			shutdownAll()
+			tray.Quit()
+		},
+		Logger: logger,
+	})
+
+	initialErr := ""
+	if pErr := pairServer.Start(); pErr != nil {
+		logger.Warn("pairing server failed to start", "err", pErr)
+		initialErr = fmt.Sprintf("配對頁 47802 啟動失敗：%v", pErr)
+	} else {
+		logger.Info("pairing server listening", "addr", pairing.ListenAddr)
+		if openPairOnStart {
+			if oErr := tray.OpenURL(pairing.PairURL + "?first=1"); oErr != nil {
+				logger.Warn("failed to auto-open pairing page on first install", "err", oErr)
+			}
+		}
+	}
+
+	// Run WOL diagnostics once on startup (no periodic WMI polling) to update tray tooltip count.
+	go func() {
+		rep := diagChecker.Run(ctx)
+		if rep.Supported {
+			tray.SetWarningCount(rep.FailCount)
+			logger.Info("startup WOL diagnostics completed", "failCount", rep.FailCount, "adapter", rep.AdapterName)
+		}
+	}()
+
+	tray.Run(tray.Options{
+		Port:         cfg.Port,
+		PairURL:      pairing.PairURL,
+		DiagURL:      pairing.DiagURL,
+		LogDir:       logDir,
+		InitialError: initialErr,
+		OnShutdown:   shutdownAll,
+		Logger:       logger,
+	})
+	shutdownAll()
+}
+
+func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
+	if len(args) == 0 {
+		return false, 0
+	}
+
+	cmd := strings.ToLower(strings.TrimSpace(args[0]))
+	switch cmd {
+	case "--open-pair":
+		// Runtime flag (not a one-shot subcommand); continue normal startup.
+		return false, 0
+
+	case "--version":
+		fmt.Println(version.Clean(version.Version))
+		return true, 0
+
+	case "--init-config":
+		logger.Info("running subcommand", "cmd", "--init-config", "version", version.Clean(version.Version))
+		if err := admin.RunInitConfig(logger); err != nil {
+			logger.Error("subcommand --init-config failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--cleanup-legacy":
+		installDir := ""
+		if len(args) >= 2 && !strings.HasPrefix(args[1], "-") {
+			installDir = args[1]
+		}
+		logger.Info("running subcommand", "cmd", "--cleanup-legacy", "installDir", installDir)
+		if err := admin.RunCleanupLegacy(installDir, logger); err != nil {
+			logger.Error("subcommand --cleanup-legacy failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--firewall":
+		if len(args) < 2 {
+			err := errors.New("用法：rouse-host.exe --firewall <add|remove>")
+			logger.Error("subcommand --firewall failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		action := strings.ToLower(strings.TrimSpace(args[1]))
+		programPath := ""
+		if len(args) >= 3 && !strings.HasPrefix(args[2], "-") {
+			programPath = args[2]
+		}
+		logger.Info("running subcommand", "cmd", "--firewall", "action", action, "program", programPath)
+		if err := admin.RunFirewall(action, programPath, logger); err != nil {
+			logger.Error("subcommand --firewall failed", "action", action, "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--quit":
+		logger.Info("running subcommand", "cmd", "--quit")
+		if err := admin.RunQuit(pairing.QuitURL, logger); err != nil {
+			logger.Error("subcommand --quit failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	case "--fix":
+		if len(args) < 2 {
+			err := errors.New("用法：rouse-host.exe --fix <id|all>")
+			logger.Error("subcommand --fix failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		fixID := strings.TrimSpace(args[1])
+		cfgMAC := ""
+		if cfg, err := config.LoadReadOnly(config.DefaultConfigPath()); err == nil {
+			cfgMAC = cfg.MAC
+		}
+		logger.Info("running subcommand", "cmd", "--fix", "id", fixID)
+		if err := diagnostics.RunFix(context.Background(), fixID, cfgMAC, logger); err != nil {
+			logger.Error("subcommand --fix failed", "id", fixID, "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
+
+	default:
+		err := fmt.Errorf("未知的指令參數：%s", args[0])
+		logger.Error("unknown CLI argument", "arg", args[0])
+		fmt.Fprintln(os.Stderr, err)
+		return true, 1
+	}
+}
+
+func hasFlag(args []string, target string) bool {
+	for _, a := range args {
+		if strings.EqualFold(strings.TrimSpace(a), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func handlePortInUse(port int, logger *slog.Logger) {
+	if isRouseHostRunning(port) {
+		logger.Info("Rouse Host is already running; opening pairing page", "port", port)
+		_ = tray.OpenURL(pairing.PairURL)
+		os.Exit(0)
+	}
+
+	msg := fmt.Sprintf("port %d 被其他程式占用", port)
+	logger.Error(msg)
+	tray.ShowWarning("Rouse Host", msg)
+	os.Exit(1)
+}
+
+func isRouseHostRunning(port int) bool {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var h api.HealthResponse
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+		return false
+	}
+	return h.Hostname != ""
+}

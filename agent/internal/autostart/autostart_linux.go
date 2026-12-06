@@ -2,7 +2,7 @@
 
 package autostart
 
-// TODO(linux): manage ~/.config/autostart/wolagent.desktop
+// TODO(linux): manage ~/.config/autostart/rouse-host.desktop
 func IsEnabled() (bool, error) {
 	return false, ErrNotSupported
 }

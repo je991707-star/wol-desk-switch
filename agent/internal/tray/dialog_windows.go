@@ -23,7 +23,7 @@ var (
 )
 
 func ConfirmExit() bool {
-	title, _ := windows.UTF16PtrFromString("WolAgent")
+	title, _ := windows.UTF16PtrFromString("Rouse Host")
 	text, _ := windows.UTF16PtrFromString("結束後，手機將無法監控與關機（仍可開機）。確定結束？")
 	r, _, _ := procMessageBoxW.Call(
 		0,

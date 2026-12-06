@@ -8,7 +8,7 @@ import (
 
 func TestLoadOrInitMigratesLegacyApiKeyAndMac(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "ProgramData", "WolAgent", "config.json")
+	cfgPath := filepath.Join(dir, "ProgramData", "Rouse", "config.json")
 	legacyPath := filepath.Join(dir, "ProgramFiles", "WolAgent", "appsettings.json")
 	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -91,5 +91,46 @@ func TestLoadOrInitGeneratesFreshApiKeyWhenNoConfigExists(t *testing.T) {
 	}
 	if cfg.Port != DefaultPort {
 		t.Fatalf("expected default port %d, got %d", DefaultPort, cfg.Port)
+	}
+}
+
+func TestLoadOrInitWithLegacyGoCopiesWithoutDeletingOldFile(t *testing.T) {
+	dir := t.TempDir()
+	newPath := filepath.Join(dir, "ProgramData", "Rouse", "config.json")
+	legacyGoPath := filepath.Join(dir, "ProgramData", "WolAgent", "config.json")
+	if err := os.MkdirAll(filepath.Dir(legacyGoPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := `{"apiKey":"0123456789abcdef0123456789abcdef","mac":"02-00-00-00-00-02","port":47800}`
+	if err := os.WriteFile(legacyGoPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, source, err := LoadOrInitWithLegacyGo(newPath, legacyGoPath, filepath.Join(dir, "missing.json"))
+	if err != nil {
+		t.Fatalf("LoadOrInitWithLegacyGo error: %v", err)
+	}
+	if source != MigrationLegacyGo {
+		t.Fatalf("expected source=%q, got %q", MigrationLegacyGo, source)
+	}
+	if cfg.APIKey != "0123456789abcdef0123456789abcdef" || cfg.MAC != "02:00:00:00:00:02" || cfg.Port != 47800 {
+		t.Fatalf("unexpected migrated config: %+v", cfg)
+	}
+
+	// Must NOT delete legacy Go config.json (handled by --cleanup-legacy)
+	if _, err := os.Stat(legacyGoPath); err != nil {
+		t.Fatalf("expected legacy Go config to remain intact, err=%v", err)
+	}
+
+	// Second load reads newPath and reports no migration
+	cfg2, source2, err := LoadOrInitWithLegacyGo(newPath, legacyGoPath, "")
+	if err != nil {
+		t.Fatalf("second LoadOrInitWithLegacyGo error: %v", err)
+	}
+	if source2 != MigrationNone {
+		t.Fatalf("expected source=%q on second load, got %q", MigrationNone, source2)
+	}
+	if cfg2 != cfg {
+		t.Fatalf("config mismatch: got %+v want %+v", cfg2, cfg)
 	}
 }

@@ -66,10 +66,10 @@ func TestInitConfigMigratesLegacyAndDeletesAppSettings(t *testing.T) {
 	}
 }
 
-func TestRemoveLegacyFilesKeepsWolAgentAndAppSettings(t *testing.T) {
+func TestRemoveLegacyFilesKeepsRouseHostAndAppSettings(t *testing.T) {
 	dir := t.TempDir()
-	keepFiles := []string{"wolagent.exe", "appsettings.json"}
-	removeFiles := []string{"WolAgentGui.exe", "WolAgent.pdb", "web.config"}
+	keepFiles := []string{"rouse-host.exe", "appsettings.json"}
+	removeFiles := []string{"wolagent.exe", "WolAgentGui.exe", "WolAgent.pdb", "web.config"}
 
 	for _, name := range append(keepFiles, removeFiles...) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
@@ -93,8 +93,50 @@ func TestRemoveLegacyFilesKeepsWolAgentAndAppSettings(t *testing.T) {
 	}
 }
 
+func TestRemoveLegacyGoConfigDirOnlyWhenNewConfigExists(t *testing.T) {
+	dir := t.TempDir()
+	newCfg := filepath.Join(dir, "Rouse", "config.json")
+	legacyDir := filepath.Join(dir, "WolAgent")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.json"), []byte(`{"apiKey":"abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without new config, legacy dir must NOT be deleted
+	removed, err := RemoveLegacyGoConfigDir(newCfg, legacyDir, nil)
+	if err != nil {
+		t.Fatalf("RemoveLegacyGoConfigDir without new config: %v", err)
+	}
+	if removed {
+		t.Fatalf("expected removed=false when new config is missing")
+	}
+	if _, err := os.Stat(legacyDir); err != nil {
+		t.Fatalf("expected legacy dir to remain when new config is missing")
+	}
+
+	// Once new config exists, legacy dir should be deleted
+	if err := os.MkdirAll(filepath.Dir(newCfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newCfg, []byte(`{"apiKey":"abc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err = RemoveLegacyGoConfigDir(newCfg, legacyDir, nil)
+	if err != nil {
+		t.Fatalf("RemoveLegacyGoConfigDir with new config: %v", err)
+	}
+	if !removed {
+		t.Fatalf("expected removed=true when new config exists")
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy dir to be deleted")
+	}
+}
+
 func TestBuildFirewallRuleSpecs(t *testing.T) {
-	specs := BuildFirewallRuleSpecs(47800, `C:\Program Files\WolAgent\wolagent.exe`)
+	specs := BuildFirewallRuleSpecs(47800, `C:\Program Files\Rouse\rouse-host.exe`)
 	if len(specs) != 2 {
 		t.Fatalf("expected 2 firewall rules, got %d", len(specs))
 	}
@@ -111,7 +153,7 @@ func TestBuildFirewallRuleSpecs(t *testing.T) {
 		"protocol=TCP",
 		"localport=47800",
 		"profile=private",
-		`program=C:\Program Files\WolAgent\wolagent.exe`,
+		`program=C:\Program Files\Rouse\rouse-host.exe`,
 	} {
 		if !strings.Contains(httpAddJoined, want) {
 			t.Errorf("HTTP rule args missing %q: %s", want, httpAddJoined)

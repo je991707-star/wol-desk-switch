@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"wolagent/internal/admin"
+	"rouse-host/internal/admin"
 )
 
 var (
@@ -51,7 +51,7 @@ type shellExecuteInfoW struct {
 	hProcess     windows.Handle
 }
 
-// LaunchElevatedFix spawns the current wolagent.exe with `--fix <id>` using Win32 ShellExecuteExW ("runas")
+// LaunchElevatedFix spawns the current rouse-host.exe with `--fix <id>` using Win32 ShellExecuteExW ("runas")
 // to trigger UAC, waits for completion, and returns ErrCancelled if the user clicked "No".
 func LaunchElevatedFix(_ context.Context, id string, logger *slog.Logger) error {
 	if logger == nil {

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"wolagent/internal/metrics"
-	"wolagent/internal/power"
+	"rouse-host/internal/metrics"
+	"rouse-host/internal/power"
 )
 
 // PhoneTracker records the last non-loopback phone /health or /metrics request in memory.

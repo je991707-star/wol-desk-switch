@@ -21,13 +21,15 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"wolagent/internal/config"
+	"rouse-host/internal/config"
 )
 
 const (
 	runKeyPath      = `Software\Microsoft\Windows\CurrentVersion\Run`
 	approvedKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 )
+
+var quitTargetProcesses = []string{"rouse-host.exe", "wolagent.exe", "WolAgent.exe"}
 
 // IsElevated checks whether the current process holds Administrator privileges.
 // Never triggers UAC.
@@ -64,23 +66,29 @@ func runHidden(ctx context.Context, name string, args ...string) (string, error)
 	return strings.TrimSpace(out.String()), err
 }
 
-// RunInitConfig verifies admin privileges and initializes/migrates C:\ProgramData\WolAgent\config.json.
+// RunInitConfig verifies admin privileges and initializes/migrates C:\ProgramData\Rouse\config.json.
 func RunInitConfig(logger *slog.Logger) error {
 	if !IsElevated() {
 		return ErrAdminRequired
 	}
-	cfg, migrated, err := InitConfig(config.DefaultConfigPath(), config.LegacyAppSettingsPath(), logger)
+	cfg, source, err := InitConfigWithLegacyGo(
+		config.DefaultConfigPath(),
+		config.LegacyGoConfigPath(),
+		config.LegacyAppSettingsPath(),
+		logger,
+	)
 	if err != nil {
 		return err
 	}
 	if logger != nil {
-		logger.Info("init-config completed", "path", config.DefaultConfigPath(), "migrated", migrated, "port", cfg.Port)
+		logger.Info("init-config completed", "path", config.DefaultConfigPath(), "migrationSource", source, "port", cfg.Port)
 	}
 	return nil
 }
 
-// RunCleanupLegacy stops and removes legacy .NET service, processes, registry Run entries, and legacy files.
-// appsettings.json is intentionally preserved here until RunInitConfig migrates and removes it.
+// RunCleanupLegacy stops and removes legacy .NET and Go WolAgent installations:
+// legacy Windows service, processes, registry Run/StartupApproved entries, legacy firewall rules,
+// legacy install files/shortcuts, and C:\ProgramData\WolAgent (only after confirming new config exists).
 func RunCleanupLegacy(installDir string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -99,7 +107,6 @@ func RunCleanupLegacy(installDir string, logger *slog.Logger) error {
 		waitServiceStopped(ctx, LegacyServiceName, 15*time.Second)
 
 		if out, err := runHidden(ctx, "sc.exe", "delete", LegacyServiceName); err != nil {
-			// Ignore ERROR_SERVICE_MARKED_FOR_DELETE (1072) or ERROR_SERVICE_DOES_NOT_EXIST (1060)
 			if !strings.Contains(out, "1060") && !strings.Contains(out, "1072") {
 				return fmt.Errorf("delete legacy service %s: %w (%s)", LegacyServiceName, err, out)
 			}
@@ -107,19 +114,37 @@ func RunCleanupLegacy(installDir string, logger *slog.Logger) error {
 		logger.Info("deleted legacy Windows service", "service", LegacyServiceName)
 	}
 
-	// 2. Stop legacy processes (WolAgentGui.exe and any other WolAgent.exe != current PID)
+	// 2. Stop legacy processes (both .NET and Go WolAgent)
 	myPID := uint32(os.Getpid())
 	killProcessesByName([]string{"WolAgentGui.exe", "WolAgent.exe", "wolagent.exe"}, myPID, logger)
 	time.Sleep(300 * time.Millisecond)
 
-	// 3. Remove legacy Run & StartupApproved registry values pointing to old .NET executables
+	// 3. Remove legacy Run & StartupApproved registry values (WolAgent & WolAgentGui)
 	removeLegacyRegistryEntries(logger)
 
-	// 4. Remove legacy .NET files (except wolagent.exe & appsettings.json)
-	if installDir == "" {
-		installDir = filepath.Dir(config.LegacyAppSettingsPath())
+	// 4. Remove legacy WolAgent firewall rules
+	removeLegacyFirewallRules(ctx, logger)
+
+	// 5. Remove legacy Start Menu shortcut and legacy install files
+	removeLegacyStartMenuShortcut(logger)
+
+	legacyDir := filepath.Dir(config.LegacyAppSettingsPath())
+	dirsToClean := []string{legacyDir}
+	if installDir != "" && !strings.EqualFold(filepath.Clean(installDir), filepath.Clean(legacyDir)) {
+		dirsToClean = append(dirsToClean, installDir)
 	}
-	if err := RemoveLegacyFiles(installDir, logger); err != nil {
+	for _, dir := range dirsToClean {
+		if err := RemoveLegacyFiles(dir, logger); err != nil {
+			return err
+		}
+	}
+	// Remove old C:\Program Files\WolAgent directory if now empty
+	if err := os.Remove(legacyDir); err == nil {
+		logger.Info("removed empty legacy install dir", "path", legacyDir)
+	}
+
+	// 6. Remove legacy Go config dir (C:\ProgramData\WolAgent) ONLY if new Rouse config exists
+	if _, err := RemoveLegacyGoConfigDir(config.DefaultConfigPath(), config.LegacyGoConfigDir(), logger); err != nil {
 		return err
 	}
 
@@ -128,6 +153,7 @@ func RunCleanupLegacy(installDir string, logger *slog.Logger) error {
 }
 
 // RunFirewall adds or removes the two fixed Private-profile inbound firewall rules.
+// When adding, legacy WolAgent rule names are removed first to avoid stale duplicates.
 func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -140,7 +166,7 @@ func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 	}
 
 	port := config.DefaultPort
-	if cfg, _, err := config.LoadOrInit(config.DefaultConfigPath(), ""); err == nil && cfg.Port > 0 {
+	if cfg, err := config.LoadReadOnly(config.DefaultConfigPath()); err == nil && cfg.Port > 0 {
 		port = cfg.Port
 	}
 	if programPath == "" {
@@ -152,9 +178,12 @@ func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
+	if action == "add" {
+		removeLegacyFirewallRules(ctx, logger)
+	}
+
 	specs := BuildFirewallRuleSpecs(port, programPath)
 	for _, spec := range specs {
-		// Always delete existing rules with the exact name first to prevent duplicates.
 		if firewallRuleExists(ctx, spec.Name) {
 			if out, err := runHidden(ctx, "netsh.exe", spec.DeleteArgs...); err != nil {
 				return fmt.Errorf("delete firewall rule %q: %w (%s)", spec.Name, err, out)
@@ -173,17 +202,17 @@ func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 	return nil
 }
 
-// RunQuit asks any running wolagent.exe instance to exit gracefully via loopback /quit,
-// waiting up to 10 seconds before force-terminating remaining processes.
+// RunQuit asks any running rouse-host.exe or legacy wolagent.exe instance to exit gracefully
+// via loopback /quit, waiting up to 10 seconds before force-terminating remaining processes.
 func RunQuit(quitURL string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	myPID := uint32(os.Getpid())
-	otherPIDs := findProcessesByName([]string{"wolagent.exe", "WolAgent.exe"}, myPID)
+	otherPIDs := findProcessesByName(quitTargetProcesses, myPID)
 	if len(otherPIDs) == 0 {
-		logger.Info("no other wolagent.exe process running")
+		logger.Info("no other rouse-host or legacy wolagent process running")
 		return nil
 	}
 
@@ -205,29 +234,28 @@ func RunQuit(quitURL string, logger *slog.Logger) error {
 	// Wait up to 10 seconds for graceful exit
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		remaining := findProcessesByName([]string{"wolagent.exe", "WolAgent.exe"}, myPID)
+		remaining := findProcessesByName(quitTargetProcesses, myPID)
 		if len(remaining) == 0 {
-			logger.Info("wolagent.exe exited gracefully")
+			logger.Info("running host process exited gracefully")
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 
 	// Force terminate after 10s timeout
-	logger.Warn("wolagent.exe did not exit within 10s; force terminating")
-	killProcessesByName([]string{"wolagent.exe", "WolAgent.exe"}, myPID, logger)
+	logger.Warn("host process did not exit within 10s; force terminating")
+	killProcessesByName(quitTargetProcesses, myPID, logger)
 
-	// Verify exited
 	verifyDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(verifyDeadline) {
-		if len(findProcessesByName([]string{"wolagent.exe", "WolAgent.exe"}, myPID)) == 0 {
+		if len(findProcessesByName(quitTargetProcesses, myPID)) == 0 {
 			return nil
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
 
-	if rem := findProcessesByName([]string{"wolagent.exe", "WolAgent.exe"}, myPID); len(rem) > 0 {
-		return fmt.Errorf("failed to stop running wolagent.exe (pids: %v)", rem)
+	if rem := findProcessesByName(quitTargetProcesses, myPID); len(rem) > 0 {
+		return fmt.Errorf("failed to stop running host process (pids: %v)", rem)
 	}
 	return nil
 }
@@ -253,34 +281,35 @@ func firewallRuleExists(ctx context.Context, name string) bool {
 	return err == nil
 }
 
-func removeLegacyRegistryEntries(logger *slog.Logger) {
-	// Remove any HKCU Run entries for WolAgent or WolAgentGui (installer uses HKLM Run)
-	deleteRegValueIfPresent(registry.CURRENT_USER, runKeyPath, RunValueName, logger)
-	deleteRegValueIfPresent(registry.CURRENT_USER, runKeyPath, LegacyGuiRunName, logger)
-	deleteRegValueIfPresent(registry.LOCAL_MACHINE, runKeyPath, LegacyGuiRunName, logger)
-	deleteRegValueIfPresent(registry.CURRENT_USER, approvedKeyPath, LegacyGuiRunName, logger)
-
-	// Remove HKLM Run "WolAgent" only if it points to legacy WolAgentGui.exe or old path
-	if val, ok := readRegStringValue(registry.LOCAL_MACHINE, runKeyPath, RunValueName); ok {
-		lower := strings.ToLower(val)
-		if strings.Contains(lower, "wolagentgui.exe") {
-			deleteRegValueIfPresent(registry.LOCAL_MACHINE, runKeyPath, RunValueName, logger)
-			deleteRegValueIfPresent(registry.CURRENT_USER, approvedKeyPath, RunValueName, logger)
+func removeLegacyFirewallRules(ctx context.Context, logger *slog.Logger) {
+	for _, name := range LegacyFirewallRuleNames {
+		if firewallRuleExists(ctx, name) {
+			if out, err := runHidden(ctx, "netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+name); err != nil {
+				logger.Warn("failed to delete legacy firewall rule", "name", name, "err", err, "out", out)
+			} else {
+				logger.Info("removed legacy firewall rule", "name", name)
+			}
 		}
 	}
 }
 
-func readRegStringValue(root registry.Key, keyPath, name string) (string, bool) {
-	k, err := registry.OpenKey(root, keyPath, registry.QUERY_VALUE)
-	if err != nil {
-		return "", false
+func removeLegacyStartMenuShortcut(logger *slog.Logger) {
+	base := os.Getenv("PROGRAMDATA")
+	if base == "" {
+		base = `C:\ProgramData`
 	}
-	defer k.Close()
-	val, _, err := k.GetStringValue(name)
-	if err != nil {
-		return "", false
+	shortcut := filepath.Join(base, "Microsoft", "Windows", "Start Menu", "Programs", "WolAgent.lnk")
+	if err := os.Remove(shortcut); err == nil {
+		logger.Info("removed legacy Start Menu shortcut", "path", shortcut)
 	}
-	return val, true
+}
+
+func removeLegacyRegistryEntries(logger *slog.Logger) {
+	for _, name := range []string{LegacyRunValueName, LegacyGuiRunName} {
+		deleteRegValueIfPresent(registry.LOCAL_MACHINE, runKeyPath, name, logger)
+		deleteRegValueIfPresent(registry.CURRENT_USER, runKeyPath, name, logger)
+		deleteRegValueIfPresent(registry.CURRENT_USER, approvedKeyPath, name, logger)
+	}
 }
 
 func deleteRegValueIfPresent(root registry.Key, keyPath, name string, logger *slog.Logger) {
@@ -333,7 +362,6 @@ func killProcessesByName(names []string, excludePID uint32, logger *slog.Logger)
 	for _, pid := range pids {
 		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
 		if err != nil {
-			// Fallback to taskkill if OpenProcess fails
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, _ = runHidden(ctx, "taskkill.exe", "/F", "/PID", strconv.FormatUint(uint64(pid), 10))
 			cancel()

@@ -12,6 +12,8 @@ android/.idea/
 # Build outputs
 dist/
 agent/dist/
+agent/rouse-host.exe
+agent/rouse-host
 agent/wolagent.exe
 agent/wolagent
 

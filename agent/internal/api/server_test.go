@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"wolagent/internal/metrics"
-	"wolagent/internal/power"
+	"rouse-host/internal/metrics"
+	"rouse-host/internal/power"
 )
 
 type stubMetrics struct {
