@@ -106,7 +106,7 @@ $env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
 ### 系統匣操作與日誌位置
 - **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列；啟動時執行單次 WOL 診斷，若有失敗項目則於 Tooltip 附加 `（N 項設定需要檢查）`（不定期輪詢 WMI）。
 - **系統匣右鍵選單**：
-  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（離線配對頁，含 v2 QR Code、API Key 遮蔽／顯示／複製／手動重新產生、憑證 SHA-256 指紋顯示／手動重新產生憑證、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
+  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（離線配對頁，含 v2 QR Code、API Key 遮蔽／顯示／複製／手動重新產生、手動重新產生憑證按鈕、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
   - **重新產生 API Key**：開啟本機 `http://127.0.0.1:47802/pair?regen=1` 並自動帶出重新產生確認提示。
   - **WOL 檢查**：開啟本機 `http://127.0.0.1:47802/pair#diagnostics`，顯示 13 項 Windows WOL 與手機連線設定唯讀檢查結果（含 HTTPS port 47801 防火牆規則），並對可修正項目提供一鍵提權（UAC）修正與網卡中斷確認提示。
   - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\Rouse\logs\`（以 lumberjack 自動輪替，保留 7 天）。

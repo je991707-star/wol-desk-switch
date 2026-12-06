@@ -107,6 +107,12 @@ func TestPairingEndpointsAndStatusJSON(t *testing.T) {
 	if !strings.Contains(body, "DESKTOP-TEST") || !strings.Contains(body, "AA:BB:CC:DD:EE:FF") {
 		t.Fatalf("GET /pair missing host info")
 	}
+	if !strings.Contains(body, "btn-regen-cert") {
+		t.Fatalf("GET /pair missing regenerate cert button")
+	}
+	if strings.Contains(body, "cert-fp-display") {
+		t.Fatalf("GET /pair should not display certificate fingerprint text or hover tooltip")
+	}
 
 	// GET /pair.css and /pair.js served from embed
 	for _, tc := range []struct {

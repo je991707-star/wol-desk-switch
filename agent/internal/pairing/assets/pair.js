@@ -21,7 +21,6 @@
   const keyRegenConfirm = document.getElementById('key-regen-confirm');
   const btnRegenCancel = document.getElementById('btn-regen-cancel');
   const btnRegenOk = document.getElementById('btn-regen-ok');
-  const certFpDisplay = document.getElementById('cert-fp-display');
   const btnRegenCert = document.getElementById('btn-regen-cert');
   const certRegenConfirm = document.getElementById('cert-regen-confirm');
   const btnCertRegenCancel = document.getElementById('btn-cert-regen-cancel');
@@ -767,11 +766,6 @@
       if (!res.ok || data.status !== 'ok' || !data.cert_sha256) {
         showRegenFeedback(data.message || `重新產生憑證失敗（HTTP ${res.status}）`, true, 6000);
         return;
-      }
-      if (certFpDisplay) {
-        certFpDisplay.dataset.fp = data.cert_sha256;
-        certFpDisplay.title = data.cert_sha256;
-        certFpDisplay.textContent = data.certShort || data.cert_sha256;
       }
       qrImg.src = `/qr.png?t=${Date.now()}`;
       closeCertRegenConfirm();
