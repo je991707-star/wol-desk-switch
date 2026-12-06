@@ -997,6 +997,7 @@
 
     refreshLastVisibleSpecRow();
     renderDetailErrorCard(host);
+    syncAllScrollFades();
   }
 
   function renderDetailScreen(state) {
@@ -1662,6 +1663,48 @@
     cancelHoldShutdown();
   }, false);
 
+  // ==================== 捲動邊緣柔化指示（避免頁首／頁尾方形硬切） ====================
+  var scrollPairs = [
+    { screen: viewList, body: viewList.querySelector(".screen-body") },
+    { screen: viewDetail, body: viewDetail.querySelector(".screen-body") },
+    { screen: viewSettings, body: viewSettings.querySelector(".screen-body") },
+    { screen: viewAdd, body: viewAdd.querySelector(".screen-body") }
+  ];
+
+  function updatePairScrollFade(pair) {
+    if (!pair || !pair.screen || !pair.body) return;
+    if (pair.screen.classList.contains("hidden")) return;
+    var el = pair.body;
+    var hasTop = el.scrollTop > 2;
+    var hasBottom = (el.scrollHeight - el.clientHeight - el.scrollTop) > 4;
+    if (hasTop) {
+      pair.screen.classList.add("has-scroll-top");
+    } else {
+      pair.screen.classList.remove("has-scroll-top");
+    }
+    if (hasBottom) {
+      pair.screen.classList.add("has-scroll-bottom");
+    } else {
+      pair.screen.classList.remove("has-scroll-bottom");
+    }
+  }
+
+  function syncAllScrollFades() {
+    for (var i = 0; i < scrollPairs.length; i++) {
+      updatePairScrollFade(scrollPairs[i]);
+    }
+  }
+
+  for (var si = 0; si < scrollPairs.length; si++) {
+    (function (pair) {
+      if (pair.body) {
+        pair.body.addEventListener("scroll", function () {
+          updatePairScrollFade(pair);
+        }, false);
+      }
+    })(scrollPairs[si]);
+  }
+
   // ==================== 畫面切換與主渲染 ====================
   function showOnlyScreen(screenName) {
     viewList.classList.add("hidden");
@@ -1701,6 +1744,7 @@
     }
 
     lastScreen = screen;
+    syncAllScrollFades();
   }
 
   // ==================== 綁定靜態事件 ====================
@@ -1768,6 +1812,7 @@
 
   document.getElementById("btn-toggle-adv").addEventListener("click", function () {
     setAdvancedOpen(!advancedExpanded);
+    syncAllScrollFades();
   });
 
   document.getElementById("btn-delete-host").addEventListener("click", function () {

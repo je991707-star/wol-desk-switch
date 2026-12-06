@@ -126,6 +126,8 @@ input {
 }
 
 .top-bar {
+  position: relative;
+  z-index: 5;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
   display: -webkit-flex;
@@ -136,6 +138,25 @@ input {
   justify-content: space-between;
   padding: 12px var(--page-px) 0 var(--page-px);
   background: var(--bg);
+}
+
+.top-bar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -20px;
+  height: 20px;
+  background: -webkit-linear-gradient(top, #EFEDE7 0%, rgba(239, 237, 231, 0.85) 35%, rgba(239, 237, 231, 0) 100%);
+  background: linear-gradient(to bottom, #EFEDE7 0%, rgba(239, 237, 231, 0.85) 35%, rgba(239, 237, 231, 0) 100%);
+  pointer-events: none;
+  opacity: 0;
+  -webkit-transition: opacity 150ms ease;
+  transition: opacity 150ms ease;
+}
+
+.screen.has-scroll-top .top-bar::after {
+  opacity: 1;
 }
 
 #view-list .top-bar {
@@ -699,7 +720,7 @@ input {
   display: flex;
   -webkit-flex-direction: column;
   flex-direction: column;
-  padding-bottom: 12px;
+  padding-bottom: 18px;
 }
 
 /* 非在線狀態中央開機區 */
@@ -991,12 +1012,35 @@ input {
   color: var(--ink-2);
 }
 
-/* 詳細畫面固定頁尾（長按關機 72px ＋ 32px 間隔 ＋ 狀態列 ＋ 22px 底距） */
+/* 詳細畫面固定頁尾（保留頂部緩衝與捲動柔化漸層，避免方形硬切） */
 .detail-footer {
+  position: relative;
+  z-index: 5;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
-  padding: 0 var(--page-px) 22px var(--page-px);
+  padding: 14px var(--page-px) 22px var(--page-px);
   background: var(--bg);
+}
+
+.detail-footer::before,
+.add-footer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -36px;
+  height: 36px;
+  background: -webkit-linear-gradient(top, rgba(239, 237, 231, 0) 0%, rgba(239, 237, 231, 0.85) 65%, #EFEDE7 100%);
+  background: linear-gradient(to bottom, rgba(239, 237, 231, 0) 0%, rgba(239, 237, 231, 0.85) 65%, #EFEDE7 100%);
+  pointer-events: none;
+  opacity: 0;
+  -webkit-transition: opacity 150ms ease;
+  transition: opacity 150ms ease;
+}
+
+.screen.has-scroll-bottom .detail-footer::before,
+.screen.has-scroll-bottom .add-footer::before {
+  opacity: 1;
 }
 
 .detail-hold-wrap {
@@ -1462,9 +1506,11 @@ input {
 }
 
 .add-footer {
+  position: relative;
+  z-index: 5;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
-  padding: 0 var(--page-px) 20px var(--page-px);
+  padding: 12px var(--page-px) 20px var(--page-px);
   background: var(--bg);
 }
 
