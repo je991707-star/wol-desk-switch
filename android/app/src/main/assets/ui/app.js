@@ -3,7 +3,7 @@
   var HOLD_MS = 2000;
   var ERROR_AUTO_DISMISS_MS = 5000;
   var TOAST_MS = 2400;
-  var TILE_RING_R = 24.5;
+  var TILE_RING_R = 26;
   var TILE_RING_C = 2 * Math.PI * TILE_RING_R;
 
   var appState = null;
@@ -102,6 +102,8 @@
   var setApiKey = document.getElementById("set-apikey");
   var setApiKeyPill = document.getElementById("set-apikey-pill");
   var setApiKeyMasked = document.getElementById("set-apikey-masked");
+  var setApiKeyDots = document.getElementById("set-apikey-dots");
+  var setApiKeyTail = document.getElementById("set-apikey-tail");
   var setBtnEye = document.getElementById("set-btn-eye");
   var setEyeOpen = document.getElementById("set-eye-open");
   var setEyeOff = document.getElementById("set-eye-off");
@@ -131,9 +133,12 @@
   // Add Host elements
   var addName = document.getElementById("add-name");
   var addMac = document.getElementById("add-mac");
+  var addRowApiKey = document.getElementById("add-row-apikey");
   var addApiKey = document.getElementById("add-apikey");
   var addApiKeyPill = document.getElementById("add-apikey-pill");
   var addApiKeyMasked = document.getElementById("add-apikey-masked");
+  var addApiKeyDots = document.getElementById("add-apikey-dots");
+  var addApiKeyTail = document.getElementById("add-apikey-tail");
   var addBtnEye = document.getElementById("add-btn-eye");
   var addEyeOpen = document.getElementById("add-eye-open");
   var addEyeOff = document.getElementById("add-eye-off");
@@ -350,12 +355,12 @@
     var step = 360 / count;
     var span = step - gapDeg;
     for (var i = 0; i < count; i++) {
-      var startDeg = i * step + gapDeg / 2;
+      var startDeg = i * step - span / 2;
       var endDeg = startDeg + span;
       var path = createSvgEl("path", {
         d: describeArc(cx, cy, r, startDeg, endDeg),
         fill: "none",
-        stroke: "#CBC9C1",
+        stroke: "#C8C6BF",
         "stroke-width": strokeWidth,
         "stroke-linecap": "butt"
       });
@@ -371,12 +376,12 @@
     var ratio = clamp((elapsedSec || 0) / safeTimeout, 0, 1);
     var active = Math.max(1, Math.min(count, Math.round(ratio * count)));
     for (var i = 0; i < count; i++) {
-      segs[i].setAttribute("stroke", i < active ? "#1A1A18" : "#CBC9C1");
+      segs[i].setAttribute("stroke", i < active ? "#1A1A18" : "#C8C6BF");
     }
   }
 
-  // Build Detail 16-segment ring once
-  detailBootSegs = buildSegmentedRing(detailBootRing, 84, 84, 78, 16, 6, 5.5);
+  // Build Detail 16-segment ring once (184x184)
+  detailBootSegs = buildSegmentedRing(detailBootRing, 92, 92, 85, 16, 6, 6);
 
   // ==================== Per-host 錯誤卡片 5 秒自動消失 ====================
   function syncHostErrorTimers(hosts) {
@@ -480,7 +485,7 @@
     wrap.className = "tile-ring-wrap";
 
     var svg = createSvgEl("svg", {
-      viewBox: "0 0 62 62",
+      viewBox: "0 0 58 58",
       "class": "tile-ring-svg",
       "aria-hidden": "true"
     });
@@ -499,7 +504,7 @@
 
     if (host.status === "BOOTING") {
       center.className = "tile-ring-center";
-      ref.bootSegs = buildSegmentedRing(svg, 31, 31, 24.5, 12, 7, 6);
+      ref.bootSegs = buildSegmentedRing(svg, 29, 29, 26, 12, 10, 6);
       updateSegmentedRing(ref.bootSegs, host.transitionElapsedSec, host.bootTimeoutSec);
       var timeSpan = document.createElement("span");
       timeSpan.className = "tile-ring-time tabular";
@@ -507,26 +512,26 @@
       center.appendChild(timeSpan);
     } else {
       var track = createSvgEl("circle", {
-        cx: "31",
-        cy: "31",
+        cx: "29",
+        cy: "29",
         r: String(TILE_RING_R),
         fill: "none",
-        stroke: "#CBC9C1",
-        "stroke-width": "5.5"
+        stroke: "#C8C6BF",
+        "stroke-width": "6"
       });
       svg.appendChild(track);
 
       var arc = createSvgEl("circle", {
-        cx: "31",
-        cy: "31",
+        cx: "29",
+        cy: "29",
         r: String(TILE_RING_R),
         fill: "none",
         stroke: "#1A1A18",
-        "stroke-width": "5.5",
+        "stroke-width": "6",
         "stroke-linecap": "round",
         "stroke-dasharray": TILE_RING_C.toFixed(2),
         "stroke-dashoffset": TILE_RING_C.toFixed(2),
-        transform: "rotate(-90 31 31)"
+        transform: "rotate(-90 29 29)"
       });
       if (host.status !== "ONLINE") {
         arc.setAttribute("opacity", "0");
@@ -618,7 +623,7 @@
       actionBtn.setAttribute("aria-label", "查看詳情");
       actionBtn.appendChild(createArrowNeSvg());
     } else if (host.status === "OFF") {
-      actionBtn.className = "tile-action-btn is-off";
+      actionBtn.className = "tile-action-btn is-power is-off";
       actionBtn.setAttribute("aria-label", "開機");
       actionBtn.appendChild(createPowerSvg());
       actionBtn.addEventListener("click", function (e) {
@@ -630,7 +635,7 @@
         }
       });
     } else if (host.status === "BOOTING") {
-      actionBtn.className = "tile-action-btn is-disabled";
+      actionBtn.className = "tile-action-btn is-power is-disabled";
       actionBtn.disabled = true;
       actionBtn.setAttribute("aria-label", "開機中");
       actionBtn.appendChild(createPowerSvg());
@@ -1080,16 +1085,16 @@
   }
 
   // ==================== API Key 控制元件（設定頁與新增頁共用邏輯） ====================
-  function maskApiKey(val) {
+  function splitApiKeyMask(val) {
     var trimmed = (val || "").trim();
-    if (!trimmed) return "";
+    if (!trimmed) return { dots: "", tail: "" };
     var tail = trimmed.length <= 4 ? trimmed : trimmed.slice(-4);
-    var dotCount = trimmed.length <= 4 ? 6 : 10;
+    var dotCount = trimmed.length <= 4 ? 5 : 9;
     var dots = "";
     for (var i = 0; i < dotCount; i++) {
       dots += "\u2022";
     }
-    return dots + tail;
+    return { dots: dots, tail: tail };
   }
 
   function createApiKeyWidget(cfg) {
@@ -1105,6 +1110,7 @@
 
       if (cfg.plainWhenEmpty && !hasVal && !state.editing && !state.visible) {
         cfg.pill.className = "apikey-pill apikey-pill-plain";
+        if (cfg.rowEl) cfg.rowEl.classList.remove("form-row-apikey-pill");
         cfg.masked.classList.add("hidden");
         cfg.input.classList.remove("hidden");
         cfg.btnEye.classList.add("hidden");
@@ -1112,6 +1118,7 @@
         return;
       }
 
+      if (cfg.rowEl) cfg.rowEl.classList.add("form-row-apikey-pill");
       cfg.btnEye.classList.remove("hidden");
       cfg.btnCopy.classList.remove("hidden");
 
@@ -1122,7 +1129,9 @@
       } else {
         cfg.pill.className = "apikey-pill";
         cfg.input.classList.add("hidden");
-        cfg.masked.textContent = maskApiKey(val);
+        var parts = splitApiKeyMask(val);
+        cfg.dotsEl.textContent = parts.dots;
+        cfg.tailEl.textContent = parts.tail;
         cfg.masked.classList.remove("hidden");
       }
 
@@ -1203,6 +1212,8 @@
   var setApiKeyWidget = createApiKeyWidget({
     pill: setApiKeyPill,
     masked: setApiKeyMasked,
+    dotsEl: setApiKeyDots,
+    tailEl: setApiKeyTail,
     input: setApiKey,
     btnEye: setBtnEye,
     eyeOpen: setEyeOpen,
@@ -1214,8 +1225,11 @@
   });
 
   var addApiKeyWidget = createApiKeyWidget({
+    rowEl: addRowApiKey,
     pill: addApiKeyPill,
     masked: addApiKeyMasked,
+    dotsEl: addApiKeyDots,
+    tailEl: addApiKeyTail,
     input: addApiKey,
     btnEye: addBtnEye,
     eyeOpen: addEyeOpen,
@@ -1231,12 +1245,15 @@
 
   // ==================== 3. 主機設定渲染與驗證 ====================
   function setFieldError(el, msg) {
+    var row = el.parentNode;
     if (msg) {
       el.textContent = msg;
       el.classList.remove("hidden");
+      if (row && row.classList) row.classList.add("has-error");
     } else {
       el.textContent = "";
       el.classList.add("hidden");
+      if (row && row.classList) row.classList.remove("has-error");
     }
   }
 

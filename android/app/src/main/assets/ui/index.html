@@ -17,15 +17,15 @@
         </div>
         <div class="top-bar-right">
           <button id="btn-list-add" class="icon-btn" type="button" aria-label="新增主機">
-            <svg viewBox="0 0 24 24" class="svg-icon svg-icon-lg" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
+            <svg viewBox="0 0 24 24" class="svg-icon-plus" aria-hidden="true">
+              <line x1="12" y1="4" x2="12" y2="20"></line>
+              <line x1="4" y1="12" x2="20" y2="12"></line>
             </svg>
           </button>
         </div>
       </header>
 
-      <main class="screen-body list-body">
+      <main class="screen-body">
         <div id="host-grid" class="host-grid"></div>
 
         <div id="list-empty" class="list-empty hidden">
@@ -37,10 +37,10 @@
 
     <!-- ==================== 2. 主機詳情 ==================== -->
     <section id="view-detail" class="screen hidden">
-      <header class="top-bar detail-top-bar">
-        <div class="top-bar-left detail-header-left">
+      <header class="top-bar">
+        <div class="top-bar-left">
           <button id="btn-detail-back" class="icon-btn back-btn" type="button" aria-label="返回列表">
-            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="svg-icon-back" aria-hidden="true">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="11 6 5 12 11 18"></polyline>
             </svg>
@@ -59,7 +59,7 @@
 
         <div class="top-bar-right">
           <button id="btn-detail-settings" class="icon-btn" type="button" aria-label="主機設定">
-            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="svg-icon-gear" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
@@ -71,7 +71,7 @@
         <!-- 非在線狀態：OFF / BOOTING / WAITING_LOGIN -->
         <div id="detail-power-stage" class="detail-power-stage hidden">
           <div class="power-circle-wrap">
-            <svg id="detail-boot-ring" class="detail-boot-ring hidden" viewBox="0 0 168 168" aria-hidden="true"></svg>
+            <svg id="detail-boot-ring" class="detail-boot-ring hidden" viewBox="0 0 184 184" aria-hidden="true"></svg>
             <button id="btn-detail-power" class="detail-power-btn" type="button" aria-label="開機">
               <svg viewBox="0 0 24 24" class="detail-power-icon" aria-hidden="true">
                 <line x1="12" y1="3" x2="12" y2="11"></line>
@@ -177,12 +177,12 @@
       <header class="top-bar">
         <div class="top-bar-left">
           <button id="btn-settings-back" class="icon-btn back-btn" type="button" aria-label="返回">
-            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="svg-icon-back" aria-hidden="true">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="11 6 5 12 11 18"></polyline>
             </svg>
           </button>
-          <h1 id="settings-title" class="screen-title screen-title-sub">主機設定</h1>
+          <h1 id="settings-title" class="screen-title">主機設定</h1>
         </div>
         <div class="top-bar-right">
           <button id="btn-settings-save" class="icon-btn" type="button" aria-label="儲存設定">
@@ -213,12 +213,12 @@
             <div id="set-err-mac" class="form-error hidden"></div>
           </div>
 
-          <div class="form-row form-row-last">
-            <div class="form-row-main form-row-apikey">
+          <div class="form-row form-row-last form-row-apikey-pill">
+            <div class="form-row-main">
               <label class="form-label" for="set-apikey">API Key</label>
               <div class="apikey-controls">
                 <div id="set-apikey-pill" class="apikey-pill">
-                  <span id="set-apikey-masked" class="apikey-masked tabular"></span>
+                  <span id="set-apikey-masked" class="apikey-masked tabular"><span id="set-apikey-dots" class="apikey-dots"></span><span id="set-apikey-tail" class="apikey-tail"></span></span>
                   <input id="set-apikey" class="apikey-input tabular hidden" type="text" autocomplete="off" spellcheck="false" placeholder="在配對頁面查看">
                 </div>
                 <button id="set-btn-eye" class="mini-icon-btn" type="button" aria-label="切換顯示 API Key">
@@ -327,12 +327,12 @@
       <header class="top-bar">
         <div class="top-bar-left">
           <button id="btn-add-back" class="icon-btn back-btn" type="button" aria-label="返回">
-            <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="svg-icon-back" aria-hidden="true">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="11 6 5 12 11 18"></polyline>
             </svg>
           </button>
-          <h1 class="screen-title screen-title-sub">新增主機</h1>
+          <h1 class="screen-title">新增主機</h1>
         </div>
       </header>
 
@@ -373,12 +373,12 @@
             <div id="add-err-mac" class="form-error hidden"></div>
           </div>
 
-          <div class="form-row form-row-last">
-            <div class="form-row-main form-row-apikey">
+          <div id="add-row-apikey" class="form-row form-row-last">
+            <div class="form-row-main">
               <label class="form-label" for="add-apikey">API Key</label>
               <div class="apikey-controls">
                 <div id="add-apikey-pill" class="apikey-pill apikey-pill-plain">
-                  <span id="add-apikey-masked" class="apikey-masked tabular hidden"></span>
+                  <span id="add-apikey-masked" class="apikey-masked tabular hidden"><span id="add-apikey-dots" class="apikey-dots"></span><span id="add-apikey-tail" class="apikey-tail"></span></span>
                   <input id="add-apikey" class="apikey-input tabular" type="text" autocomplete="off" spellcheck="false" placeholder="在配對頁面查看">
                 </div>
                 <button id="add-btn-eye" class="mini-icon-btn hidden" type="button" aria-label="切換顯示 API Key">

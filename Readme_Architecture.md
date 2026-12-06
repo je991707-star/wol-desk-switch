@@ -35,7 +35,7 @@
   - **主機設定**：固定頁首（返回＋主機名稱＋儲存圖示）、兩張圓角表單面板（API Key 採圓點遮蔽＋末 4 碼膠囊、眼睛切換與複製按鈕）、「重新掃描 QR Code」膠囊按鈕、預設收合之「進階選項」（即時更新解析 IP／最後 ping／最後 `/health`），以及底部「刪除此主機」。
   - **新增主機**：固定頁首（返回＋「新增主機」）、頂部「掃描 QR Code」膠囊按鈕、手動輸入表單（即時驗證與行內橘色錯誤文字，API Key 填寫後轉遮蔽膠囊），固定頁尾為「新增」按鈕。
   - **底部面板與提示**：以 div 遮罩實作「切換主機」、「關機確認」、「刪除確認」底部面板與一次性 Toast 提示。
-- `style.css`：手寫暖紙白純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
+- `style.css`：集中於 `:root` 的 DeskPulse CSS 變數（色碼、圓角、間距、元件尺寸、字級皆依 `390×884` 設計稿像素量測定義）與純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），於 `<= 389px`（含 A3 `360×640`）以 `html { zoom: 0.923077; }` 整體等比例縮放；2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
 - `app.js`：純 ES5 前端邏輯，管理四畫面路由渲染、每主機錯誤卡片 5 秒自動關閉、`window.onHostMetrics(...)` 增量 DOM 更新（列表 CPU 圓環與詳細畫面 CPU／GPU／規格表皆不重建 DOM）、2 秒長按關機（提前放開即時取消）、QR 掃描自動填入與重複 MAC 更新／跨主機重掃防呆、設定頁與新增主機表單驗證，以及多主機 `AndroidBridge` 雙向通訊。
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/app/`）
