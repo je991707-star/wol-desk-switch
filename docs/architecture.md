@@ -42,7 +42,8 @@
 | **已開機（ONLINE）** | `GET /health` 回傳 200 且 `mac` 與設定相符 | **效能監控面板**（CPU／GPU 百分比與 20 格分段式長條、記憶體、顯示記憶體、各固定磁碟、網路下載／上傳、開機時間），底部固定 **「長按關機」**（長按 2 秒填滿進度＋底部確認面板） |
 | **關機中（SHUTTING_DOWN）** | `POST /power/shutdown` 成功回應 200 | 監控面板降透明度、按鈕停用顯示「關機中…」且紅燈閃爍；連續 3 次 `/health` 與 ping 皆失敗回到 OFF；逾時仍回應則回到 ONLINE／WAITING_LOGIN 並顯示「關機失敗」 |
 
-- `/metrics` 採分流輪詢：詳細畫面時僅對目前顯示且 `ONLINE` 的主機每 2 秒抓取一次；主機列表時對所有 `ONLINE` 主機每 5 秒抓取一次（僅供面板 CPU 圓環）；設定／新增頁與 App 進入背景（`onStop`）時全部停止。`/metrics` 失敗或 401 **絕不影響開關機狀態機**。
+- `/metrics` 採分流輪詢：詳細畫面時僅對目前顯示且 `ONLINE` 且金鑰有效的主機每 2 秒抓取一次；主機列表時對所有 `ONLINE` 且金鑰有效的主機每 5 秒抓取一次（僅供面板 CPU 圓環）；設定／新增頁與 App 進入背景（`onStop`）時全部停止。
+- **401 API Key 失效與恢復**：呼叫需驗證的 API（`/metrics` 或 `/power/shutdown`）收到 HTTP `401` 時，該主機狀態機標記 `apiKeyInvalid = true`（不影響開關機狀態 `status`），立即停止對該主機的 `/metrics` 輪詢並停用關機鍵，同時於主機列表該列下方與詳情畫面持續顯示跨兩欄錯誤卡片「API Key 已失效，請重新掃描」；免驗證的 `ping` 與 `/health` 照常運作。使用者於錯誤卡片、主機設定頁（API Key 下方「重新掃描 QR Code」）或新增主機頁掃描同 MAC 主機的新 QR Code 後，更新既有主機的 Key 與名稱（不重複新增），並自動清除 `apiKeyInvalid` 恢復連線與輪詢。
 
 ---
 
@@ -168,7 +169,7 @@ OFF ──按下開機──▶ BOOTING ──/health 200 & MAC 相符──▶ 
 | `0.0.0.0:47800` | `GET /metrics` | `X-API-Key`（相容 `X-Token`） | 回傳最新一筆效能監控快照（顯式輸出 `null`） |
 | `0.0.0.0:47800` | `POST /power/shutdown` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /s /t 10`（`CREATE_NO_WINDOW`）；他平台回 `501` |
 | `0.0.0.0:47800` | `POST /power/cancel` | `X-API-Key`（相容 `X-Token`） | Windows 執行 `shutdown /a`；他平台回 `501` |
-| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png`、`GET /status`、`GET /diagnostics`、`POST /diagnostics/fix`、`POST /quit` | 僅限本機（`/diagnostics*` 另驗證 `Host` 與同源 `Origin`） | `go:embed` 內嵌離線 Rouse Host 配對頁面，顯示四角角標 QR Code（`{"apiKey","mac","hostname"}`）、API Key 遮蔽／顯示／複製、API 狀態與未執行替代畫面、每 2 秒輪詢 `/status` 更新最近手機連線時間與 IP，以及「WOL 檢查」區塊（12 項唯讀 Windows WOL 與連線設定檢測＋可修正項目一鍵提權 `--fix`）；首次安裝以 `?first=1` 開啟並於有失敗項時在頂部顯示提醒列；`POST /quit` 僅限 loopback 供安裝／解除安裝時優雅結束行程；**不開防火牆** |
+| `127.0.0.1:47802` | `GET /pair`、`GET /qr.png`、`GET /status`、`GET /diagnostics`、`POST /diagnostics/fix`、`POST /api-key/regenerate`、`POST /reload-key`、`POST /quit` | 僅限本機（`/diagnostics*` 與 `/api-key/regenerate` 另驗證 `Host` 與同源 `Origin`） | `go:embed` 內嵌離線 Rouse Host 配對頁面，顯示四角角標 QR Code（`{"apiKey","mac","hostname"}`）、API Key 遮蔽／顯示／複製／手動重新產生（先確認再執行，寫暫存檔後原子取代 `config.json`，記憶體內 `KeyStore` 即時生效並立刻更新顯示的 Key 與 QR Code，日誌僅記錄時間不記錄 Key 本身；若無寫入權限則自動觸發 UAC 執行 `--regen-key`）、API 狀態與未執行替代畫面、每 2 秒輪詢 `/status` 更新最近手機連線時間與 IP，以及「WOL 檢查」區塊（12 項唯讀 Windows WOL 與連線設定檢測＋可修正項目一鍵提權 `--fix`）；首次安裝以 `?first=1` 開啟、系統匣選單「重新產生 API Key」以 `?regen=1` 開啟並帶出確認；`POST /reload-key` 供 `rouse-host.exe --regen-key` 通知執行中的行程即時套用新 Key；`POST /quit` 僅限 loopback 供安裝／解除安裝時優雅結束行程；**不開防火牆** |
 
 ### 5.3 監控資料來源與按需取樣
 

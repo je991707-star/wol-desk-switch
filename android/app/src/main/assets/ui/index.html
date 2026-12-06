@@ -247,6 +247,23 @@
           </div>
         </div>
 
+        <button id="btn-settings-rescan" class="pill-btn pill-btn-accent qr-pill-btn" type="button">
+          <svg viewBox="0 0 24 24" class="qr-icon" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <path d="M14 14h3v3h-3z"></path>
+            <path d="M20 14v3h-3"></path>
+            <path d="M14 20h6"></path>
+          </svg>
+          <span>重新掃描 QR Code</span>
+        </button>
+
+        <div id="settings-error-card" class="error-card hidden">
+          <span id="settings-error-text" class="error-card-text"></span>
+          <button id="btn-settings-error-close" class="error-card-close" type="button">關閉</button>
+        </div>
+
         <div class="panel form-panel">
           <div class="form-row">
             <div class="form-row-main">
@@ -274,23 +291,6 @@
             </div>
             <div id="set-err-timeout" class="form-error hidden"></div>
           </div>
-        </div>
-
-        <button id="btn-settings-rescan" class="pill-btn pill-btn-accent qr-pill-btn" type="button">
-          <svg viewBox="0 0 24 24" class="qr-icon" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-            <path d="M14 14h3v3h-3z"></path>
-            <path d="M20 14v3h-3"></path>
-            <path d="M14 20h6"></path>
-          </svg>
-          <span>重新掃描 QR Code</span>
-        </button>
-
-        <div id="settings-error-card" class="error-card hidden">
-          <span id="settings-error-text" class="error-card-text"></span>
-          <button id="btn-settings-error-close" class="error-card-close" type="button">關閉</button>
         </div>
 
         <div id="adv-panel" class="panel adv-panel">

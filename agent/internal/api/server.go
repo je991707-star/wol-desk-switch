@@ -79,6 +79,7 @@ type HealthProvider func(ctx context.Context) HealthResponse
 
 type Dependencies struct {
 	APIKey         string
+	APIKeyProvider func() string
 	HealthProvider HealthProvider
 	Metrics        MetricsProvider
 	Power          power.Controller
@@ -92,6 +93,13 @@ func NewHandler(deps Dependencies) http.Handler {
 		logger = slog.Default()
 	}
 
+	currentAPIKey := func() string {
+		if deps.APIKeyProvider != nil {
+			return deps.APIKeyProvider()
+		}
+		return deps.APIKey
+	}
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +109,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		if !isAuthorized(r, deps.APIKey) {
+		if !isAuthorized(r, currentAPIKey()) {
 			logger.Warn("rejected unauthorized GET /metrics", "remote", r.RemoteAddr)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -112,7 +120,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 
 	mux.HandleFunc("POST /power/shutdown", func(w http.ResponseWriter, r *http.Request) {
-		if !isAuthorized(r, deps.APIKey) {
+		if !isAuthorized(r, currentAPIKey()) {
 			logger.Warn("rejected unauthorized POST /power/shutdown", "remote", r.RemoteAddr)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -142,7 +150,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 
 	mux.HandleFunc("POST /power/cancel", func(w http.ResponseWriter, r *http.Request) {
-		if !isAuthorized(r, deps.APIKey) {
+		if !isAuthorized(r, currentAPIKey()) {
 			logger.Warn("rejected unauthorized POST /power/cancel", "remote", r.RemoteAddr)
 			w.WriteHeader(http.StatusUnauthorized)
 			return

@@ -23,3 +23,7 @@ func RunFirewall(_ string, _ string, _ *slog.Logger) error {
 func RunQuit(_ string, _ *slog.Logger) error {
 	return ErrNotSupported
 }
+
+func LaunchElevatedRegenKey(_ *slog.Logger) error {
+	return ErrNotSupported
+}

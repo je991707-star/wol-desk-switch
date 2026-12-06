@@ -386,6 +386,18 @@ html, body {
   flex-shrink: 0;
 }
 
+.key-regen-feedback {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--ink-variant);
+}
+
+.key-regen-feedback.is-error {
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .outline-btn {
   min-height: 32px;
   padding: 0 11px;

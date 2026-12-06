@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"rouse-host/internal/config"
 	"rouse-host/internal/metrics"
 	"rouse-host/internal/power"
 )
@@ -254,4 +256,94 @@ func TestPhoneTrackerRecordsNonLoopbackHealthAndMetrics(t *testing.T) {
 	if seen, ip := tracker.Last(); !seen.Equal(now) || ip != "192.168.1.51" {
 		t.Fatalf("got seen=%v ip=%q, want %v 192.168.1.51", seen, ip, now)
 	}
+}
+
+func TestAPIKeyRotationImmediateAndConcurrentSafe(t *testing.T) {
+	oldKey := "11111111111111111111111111111111"
+	newKey := "22222222222222222222222222222222"
+	ks := config.NewKeyStore(oldKey)
+
+	h := NewHandler(Dependencies{
+		APIKeyProvider: ks.Get,
+		HealthProvider: func(context.Context) HealthResponse {
+			return HealthResponse{Hostname: "DESKTOP-TEST", MAC: "02:00:00:00:00:01", UptimeSec: 100}
+		},
+		Metrics: stubMetrics{},
+		Power:   stubPower{cancelRes: power.CancelResult{Cancelled: true}},
+	})
+
+	call := func(method, path, key string) int {
+		req := httptest.NewRequest(method, path, nil)
+		if key != "" {
+			req.Header.Set("X-API-Key", key)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Before rotation: old key passes, new key fails, /health passes
+	if code := call(http.MethodGet, "/metrics", oldKey); code != http.StatusOK {
+		t.Fatalf("before rotation oldKey /metrics=%d, want 200", code)
+	}
+	if code := call(http.MethodGet, "/metrics", newKey); code != http.StatusUnauthorized {
+		t.Fatalf("before rotation newKey /metrics=%d, want 401", code)
+	}
+	if code := call(http.MethodGet, "/health", ""); code != http.StatusOK {
+		t.Fatalf("before rotation /health=%d, want 200", code)
+	}
+
+	// Rotate key immediately without restarting server
+	ks.Set(newKey)
+
+	// After rotation: old key returns 401 on all authenticated endpoints, new key returns 200, /health unaffected
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/metrics"},
+		{http.MethodPost, "/power/shutdown"},
+		{http.MethodPost, "/power/cancel"},
+	} {
+		if code := call(tc.method, tc.path, oldKey); code != http.StatusUnauthorized {
+			t.Errorf("after rotation oldKey %s %s=%d, want 401", tc.method, tc.path, code)
+		}
+		if code := call(tc.method, tc.path, newKey); code != http.StatusOK {
+			t.Errorf("after rotation newKey %s %s=%d, want 200", tc.method, tc.path, code)
+		}
+	}
+	if code := call(http.MethodGet, "/health", ""); code != http.StatusOK {
+		t.Fatalf("after rotation /health=%d, want 200", code)
+	}
+
+	// Concurrent reads + rotations must be race-free
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				k := oldKey
+				if i%2 == 0 {
+					k = newKey
+				}
+				code := call(http.MethodGet, "/metrics", k)
+				if code != http.StatusOK && code != http.StatusUnauthorized {
+					t.Errorf("worker %d unexpected status %d", id, code)
+				}
+			}
+		}(g)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			if i%2 == 0 {
+				ks.Set(oldKey)
+			} else {
+				ks.Set(newKey)
+			}
+		}
+	}()
+	wg.Wait()
 }

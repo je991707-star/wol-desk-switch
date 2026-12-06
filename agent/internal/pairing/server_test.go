@@ -301,6 +301,79 @@ func TestDiagnosticsEndpointsAndSecurity(t *testing.T) {
 	}
 }
 
+func TestRegenerateAndReloadKeyEndpoints(t *testing.T) {
+	currentKey := "11111111111111111111111111111111"
+	reloaded := false
+
+	h := NewHandler(Options{
+		InfoProvider: func() Info {
+			return Info{APIKey: currentKey, MAC: "02:00:00:00:00:01", Hostname: "PC"}
+		},
+		OnRegenKey: func(_ context.Context) (string, error) {
+			currentKey = "22222222222222222222222222222222"
+			return currentKey, nil
+		},
+		OnReloadKey: func() error {
+			reloaded = true
+			return nil
+		},
+	})
+
+	// 1. Cross-site Origin on /api-key/regenerate -> 403
+	reqCSRF := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/api-key/regenerate", nil)
+	reqCSRF.RemoteAddr = "127.0.0.1:50000"
+	reqCSRF.Header.Set("Origin", "https://evil.example")
+	recCSRF := httptest.NewRecorder()
+	h.ServeHTTP(recCSRF, reqCSRF)
+	if recCSRF.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST /api-key/regenerate code=%d, want 403", recCSRF.Code)
+	}
+
+	// 2. Missing Origin on /api-key/regenerate -> 403
+	reqNoOrigin := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/api-key/regenerate", nil)
+	reqNoOrigin.RemoteAddr = "127.0.0.1:50000"
+	recNoOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recNoOrigin, reqNoOrigin)
+	if recNoOrigin.Code != http.StatusForbidden {
+		t.Fatalf("missing Origin POST /api-key/regenerate code=%d, want 403", recNoOrigin.Code)
+	}
+
+	// 3. Valid same-origin POST /api-key/regenerate -> 200 with new key & QR reflects new key
+	reqOK := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/api-key/regenerate", nil)
+	reqOK.RemoteAddr = "127.0.0.1:50000"
+	reqOK.Header.Set("Origin", "http://127.0.0.1:47802")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("valid POST /api-key/regenerate code=%d, want 200 body=%s", recOK.Code, recOK.Body.String())
+	}
+	var resp regenKeyResponse
+	if err := json.Unmarshal(recOK.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode regen response: %v", err)
+	}
+	if resp.Status != "ok" || resp.APIKey != "22222222222222222222222222222222" {
+		t.Fatalf("unexpected regen response: %+v", resp)
+	}
+
+	// 4. Non-loopback POST /reload-key -> 403
+	reqExtReload := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/reload-key", nil)
+	reqExtReload.RemoteAddr = "192.168.1.50:50000"
+	recExtReload := httptest.NewRecorder()
+	h.ServeHTTP(recExtReload, reqExtReload)
+	if recExtReload.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback POST /reload-key code=%d, want 403", recExtReload.Code)
+	}
+
+	// 5. Loopback POST /reload-key (from CLI without Origin) -> 200
+	reqLocalReload := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/reload-key", nil)
+	reqLocalReload.RemoteAddr = "127.0.0.1:50001"
+	recLocalReload := httptest.NewRecorder()
+	h.ServeHTTP(recLocalReload, reqLocalReload)
+	if recLocalReload.Code != http.StatusOK || !reloaded {
+		t.Fatalf("loopback POST /reload-key failed: code=%d reloaded=%v", recLocalReload.Code, reloaded)
+	}
+}
+
 // TestPairingPreviewServer is skipped during normal `go test ./...` runs.
 // Set WOL_PAIR_PREVIEW_ADDR (e.g. 127.0.0.1:47899) to serve mock states for screenshot comparison.
 func TestPairingPreviewServer(t *testing.T) {

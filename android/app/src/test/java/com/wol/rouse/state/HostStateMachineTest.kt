@@ -1,7 +1,9 @@
 package com.wol.rouse.state
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostStateMachineTest {
@@ -261,5 +263,75 @@ class HostStateMachineTest {
         states = MultiHostStateReducer.reduce(states, hostB, HostEvent.ClearError)
         assertNull(states[hostB]?.errorMessage)
         assertEquals(HostStatus.ONLINE, states[hostA]?.status)
+    }
+
+    @Test
+    fun authFailedMarksApiKeyInvalidWithoutAffectingPowerStatusAndRecoversOnRescan() {
+        // Host comes ONLINE via /health
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.105", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertFalse(state.apiKeyInvalid)
+
+        // 401 on /metrics or /power/shutdown -> apiKeyInvalid=true, status stays ONLINE
+        state = HostStateMachine.reduce(state, HostEvent.AuthFailed)
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertTrue(state.apiKeyInvalid)
+        assertEquals(HostStateMachine.API_KEY_INVALID_MESSAGE, state.errorMessage)
+
+        // Subsequent /health and ping transitions still work normally while preserving apiKeyInvalid
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 6_000L, bootTimeoutSec = 90))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 11_000L, bootTimeoutSec = 90))
+        state = HostStateMachine.reduce(state, HostEvent.HealthFailed(nowMs = 16_000L, bootTimeoutSec = 90))
+        assertEquals(HostStatus.OFF, state.status)
+        assertTrue(state.apiKeyInvalid)
+        assertEquals(HostStateMachine.API_KEY_INVALID_MESSAGE, state.errorMessage)
+
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.PingSucceeded(ip = "192.168.1.105", nowMs = 21_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+        assertTrue(state.apiKeyInvalid)
+
+        state = HostStateMachine.reduce(
+            state,
+            HostEvent.HealthSucceeded(ip = "192.168.1.105", nowMs = 26_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertTrue(state.apiKeyInvalid)
+        assertEquals(HostStateMachine.API_KEY_INVALID_MESSAGE, state.errorMessage)
+
+        // Rescan QR -> AuthRecovered clears apiKeyInvalid and errorMessage while keeping ONLINE
+        state = HostStateMachine.reduce(state, HostEvent.AuthRecovered)
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertFalse(state.apiKeyInvalid)
+        assertNull(state.errorMessage)
+    }
+
+    @Test
+    fun authFailedIsIsolatedPerHostInMultiHostReducer() {
+        val hostA = "11111111-1111-4111-8111-111111111111"
+        val hostB = "22222222-2222-4222-8222-222222222222"
+
+        var states = MultiHostStateReducer.syncHosts(emptyMap(), listOf(hostA, hostB))
+        states = MultiHostStateReducer.reduce(
+            states,
+            hostA,
+            HostEvent.HealthSucceeded(ip = "192.168.1.101", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+        states = MultiHostStateReducer.reduce(
+            states,
+            hostB,
+            HostEvent.HealthSucceeded(ip = "192.168.1.102", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+
+        states = MultiHostStateReducer.reduce(states, hostA, HostEvent.AuthFailed)
+        assertTrue(states[hostA]?.apiKeyInvalid == true)
+        assertEquals(HostStateMachine.API_KEY_INVALID_MESSAGE, states[hostA]?.errorMessage)
+        assertFalse(states[hostB]?.apiKeyInvalid == true)
+        assertNull(states[hostB]?.errorMessage)
     }
 }

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"rouse-host/internal/config"
 )
@@ -23,6 +25,7 @@ const (
 var (
 	ErrNotSupported         = errors.New("not supported on this platform")
 	ErrAdminRequired        = errors.New("需要系統管理員權限才能執行此操作")
+	ErrCancelled            = errors.New("已取消")
 	LegacyFirewallRuleNames = []string{
 		"WolAgent HTTP (TCP 47800)",
 		"WolAgent Ping (ICMPv4 Echo)",
@@ -180,4 +183,31 @@ func RemoveLegacyGoConfigDir(newConfigPath, legacyGoDir string, logger *slog.Log
 	}
 	logger.Info("removed legacy WolAgent config dir", "path", legacyGoDir)
 	return true, nil
+}
+
+// NotifyReloadKey notifies a running Rouse Host instance via loopback POST /reload-key
+// so it immediately adopts the newly persisted API key without restarting.
+// Returns true if the running instance acknowledged with HTTP 200.
+func NotifyReloadKey(reloadURL string, logger *slog.Logger) bool {
+	if reloadURL == "" {
+		return false
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, reloadURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if logger != nil {
+			logger.Info("no running Rouse Host acknowledged reload-key (offline or unreachable)", "err", err)
+		}
+		return false
+	}
+	defer resp.Body.Close()
+	ok := resp.StatusCode == http.StatusOK
+	if logger != nil {
+		logger.Info("notified running Rouse Host to reload API key", "status", resp.StatusCode)
+	}
+	return ok
 }

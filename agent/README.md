@@ -96,13 +96,15 @@ $env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
 - `rouse-host.exe --cleanup-legacy [installDir]`（需系統管理員）：清除舊版 `.NET` 服務與舊版 Go 安裝殘留（行程、自動啟動、舊防火牆規則、舊捷徑與檔案，並於確認新設定存在後刪除舊設定資料夾）。
 - `rouse-host.exe --firewall add|remove [exePath]`（需系統管理員）：先移除舊名稱規則並建立或移除兩條僅限私人網路之防火牆規則（固定名稱，不重複建立）。
 - `rouse-host.exe --fix <id|all>`（需系統管理員）：修正指定的 Windows WOL 或連線設定（`fast_startup`、`wake_enabled`、`magic_only`、`wol_magic`、`wol_shutdown`、`eee`、`net_profile`、`firewall` 或 `all`），修改網卡進階屬性後自動重啟網卡一次以生效。
+- `rouse-host.exe --regen-key`：以 `crypto/rand` 重新產生 API Key 並原子寫回 `C:\ProgramData\Rouse\config.json`（日誌僅記錄時間不記錄 Key 本身）；若 Rouse Host 正在執行，透過本機 `POST http://127.0.0.1:47802/reload-key` 通知執行中的行程即時套用新 Key。
 - `rouse-host.exe --quit`：透過本機 `POST http://127.0.0.1:47802/quit` 通知執行中的程式正常結束，10 秒內未結束則強制終止。
 - `rouse-host.exe --version`：印出目前版本號。
 
 ### 系統匣操作與日誌位置
 - **系統匣圖示**：細線電源符號＋右下角 LED（綠 `#2E9E4F`＝執行中、紅 `#C62828`＝錯誤），每 10 秒輪詢 Windows `HKCU\...\Personalize\SystemUsesLightTheme` 自動適配深色／淺色工作列；啟動時執行單次 WOL 診斷，若有失敗項目則於 Tooltip 附加 `（N 項設定需要檢查）`（不定期輪詢 WMI）。
 - **系統匣右鍵選單**：
-  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（離線配對頁，含 QR Code、API Key 遮蔽／顯示／複製、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
+  - **顯示配對 QR Code**：開啟本機 `http://127.0.0.1:47802/pair`（離線配對頁，含 QR Code、API Key 遮蔽／顯示／複製／手動重新產生、API 狀態與每 2 秒輪詢 `/status` 更新之手機連線資訊）。
+  - **重新產生 API Key**：開啟本機 `http://127.0.0.1:47802/pair?regen=1` 並自動帶出重新產生確認提示。
   - **WOL 檢查**：開啟本機 `http://127.0.0.1:47802/pair#diagnostics`，顯示 12 項 Windows WOL 與手機連線設定唯讀檢查結果，並對可修正項目提供一鍵提權（UAC）修正與網卡中斷確認提示。
   - **開啟日誌資料夾**：開啟 `%LOCALAPPDATA%\Rouse\logs\`（以 lumberjack 自動輪替，保留 7 天）。
   - **開機時自動啟動**：切換 `HKCU\...\Explorer\StartupApproved\Run\RouseHost`（與工作管理員「啟動應用程式」同步）。

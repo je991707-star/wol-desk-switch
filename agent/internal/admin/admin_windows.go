@@ -25,11 +25,87 @@ import (
 )
 
 const (
-	runKeyPath      = `Software\Microsoft\Windows\CurrentVersion\Run`
-	approvedKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+	runKeyPath            = `Software\Microsoft\Windows\CurrentVersion\Run`
+	approvedKeyPath       = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+	seeMaskNoCloseProcess = 0x00000040
+	seeMaskFlagNoUI       = 0x00000400
+	swHide                = 0
+	errCancelledCode      = 1223
 )
 
-var quitTargetProcesses = []string{"rouse-host.exe", "wolagent.exe", "WolAgent.exe"}
+var (
+	shell32DLL          = windows.NewLazySystemDLL("shell32.dll")
+	procShellExecuteExW = shell32DLL.NewProc("ShellExecuteExW")
+	quitTargetProcesses = []string{"rouse-host.exe", "wolagent.exe", "WolAgent.exe"}
+)
+
+type shellExecuteInfoW struct {
+	cbSize       uint32
+	fMask        uint32
+	hwnd         uintptr
+	lpVerb       *uint16
+	lpFile       *uint16
+	lpParameters *uint16
+	lpDirectory  *uint16
+	nShow        int32
+	hInstApp     uintptr
+	lpIDList     uintptr
+	lpClass      *uint16
+	hkeyClass    uintptr
+	dwHotKey     uint32
+	hIconMonitor uintptr
+	hProcess     windows.Handle
+}
+
+// LaunchElevatedRegenKey spawns rouse-host.exe --regen-key via UAC ("runas")
+// when config.json in ProgramData is not writable by a standard user.
+func LaunchElevatedRegenKey(logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve executable path: %w", err)
+	}
+	verbPtr, _ := windows.UTF16PtrFromString("runas")
+	filePtr, _ := windows.UTF16PtrFromString(exePath)
+	paramsPtr, _ := windows.UTF16PtrFromString("--regen-key")
+
+	var sei shellExecuteInfoW
+	sei.cbSize = uint32(unsafe.Sizeof(sei))
+	sei.fMask = seeMaskNoCloseProcess | seeMaskFlagNoUI
+	sei.lpVerb = verbPtr
+	sei.lpFile = filePtr
+	sei.lpParameters = paramsPtr
+	sei.nShow = swHide
+
+	r1, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
+	if r1 == 0 {
+		if errno, ok := callErr.(syscall.Errno); ok && uintptr(errno) == errCancelledCode {
+			logger.Info("user cancelled UAC prompt for --regen-key")
+			return ErrCancelled
+		}
+		return fmt.Errorf("ShellExecuteExW(runas) failed: %w", callErr)
+	}
+	if sei.hProcess != 0 {
+		defer windows.CloseHandle(sei.hProcess)
+		waitRes, waitErr := windows.WaitForSingleObject(sei.hProcess, 30_000)
+		if waitErr != nil {
+			return fmt.Errorf("wait elevated regen-key process: %w", waitErr)
+		}
+		if waitRes == uint32(windows.WAIT_TIMEOUT) {
+			return errors.New("重新產生 API Key 逾時")
+		}
+		var exitCode uint32
+		if err := windows.GetExitCodeProcess(sei.hProcess, &exitCode); err != nil {
+			return fmt.Errorf("get elevated regen-key exit code: %w", err)
+		}
+		if exitCode != 0 {
+			return fmt.Errorf("重新產生 API Key 失敗（錯誤代碼 %d）", exitCode)
+		}
+	}
+	return nil
+}
 
 // IsElevated checks whether the current process holds Administrator privileges.
 // Never triggers UAC.

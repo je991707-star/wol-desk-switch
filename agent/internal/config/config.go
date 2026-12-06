@@ -165,7 +165,14 @@ func LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string) (
 	return cfg, migrationSource, nil
 }
 
+// Save writes cfg to configPath atomically via a temporary file in the same directory.
 func Save(configPath string, cfg Config) error {
+	return SaveAtomic(configPath, cfg)
+}
+
+// SaveAtomic writes cfg to a temporary file in configPath's directory, syncs it to disk,
+// and atomically replaces configPath so partial writes cannot corrupt the file.
+func SaveAtomic(configPath string, cfg Config) error {
 	dir := filepath.Dir(configPath)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -175,7 +182,59 @@ func Save(configPath string, cfg Config) error {
 		return err
 	}
 	encoded = append(encoded, '\n')
-	return os.WriteFile(configPath, encoded, 0o600)
+
+	tmpFile, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	_ = tmpFile.Chmod(0o600)
+	if _, err := tmpFile.Write(encoded); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := replaceFileAtomic(tmpPath, configPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// RegenerateAPIKey generates a new cryptographically random API key, preserves the existing
+// MAC and Port in configPath, and persists the updated configuration atomically.
+func RegenerateAPIKey(configPath string) (Config, error) {
+	cfg := Config{Port: DefaultPort}
+	if existing, err := LoadReadOnly(configPath); err == nil {
+		cfg = existing
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Config{}, fmt.Errorf("read config %s: %w", configPath, err)
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = DefaultPort
+	}
+	newKey, err := GenerateAPIKey()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.APIKey = newKey
+	if err := SaveAtomic(configPath, cfg); err != nil {
+		return Config{}, fmt.Errorf("save config %s: %w", configPath, err)
+	}
+	return cfg, nil
 }
 
 func stripUTF8BOM(b []byte) []byte {

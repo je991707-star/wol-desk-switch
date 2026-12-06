@@ -14,6 +14,7 @@ data class HostMachineState(
     val consecutiveFailures: Int = 0,
     val errorMessage: String? = null,
     val resolvedIp: String? = null,
+    val apiKeyInvalid: Boolean = false,
 )
 
 sealed interface HostEvent {
@@ -24,6 +25,8 @@ sealed interface HostEvent {
     data class PingSucceeded(val ip: String, val nowMs: Long, val shutdownTimeoutSec: Int) : HostEvent
     data class HealthFailed(val nowMs: Long, val bootTimeoutSec: Int) : HostEvent
     data class TimeoutTick(val nowMs: Long, val bootTimeoutSec: Int, val shutdownTimeoutSec: Int) : HostEvent
+    data object AuthFailed : HostEvent
+    data object AuthRecovered : HostEvent
     data object ClearError : HostEvent
     data object HostConfigChanged : HostEvent
 }
@@ -38,10 +41,24 @@ object HostStateMachine {
     const val MAX_CONSECUTIVE_FAILURES = 3
     const val BOOT_FAILED_MESSAGE = "開機失敗"
     const val SHUTDOWN_FAILED_MESSAGE = "關機失敗"
+    const val API_KEY_INVALID_MESSAGE = "API Key 已失效，請重新掃描"
+
+    private fun preservedAuthError(state: HostMachineState): String? =
+        if (state.apiKeyInvalid) API_KEY_INVALID_MESSAGE else null
 
     fun reduce(state: HostMachineState, event: HostEvent): HostMachineState {
         return when (event) {
             HostEvent.HostConfigChanged -> HostMachineState()
+
+            HostEvent.AuthFailed -> state.copy(
+                apiKeyInvalid = true,
+                errorMessage = API_KEY_INVALID_MESSAGE,
+            )
+
+            HostEvent.AuthRecovered -> state.copy(
+                apiKeyInvalid = false,
+                errorMessage = if (state.errorMessage == API_KEY_INVALID_MESSAGE) null else state.errorMessage,
+            )
 
             HostEvent.ClearError -> state.copy(errorMessage = null)
 
@@ -53,7 +70,7 @@ object HostStateMachine {
                         status = HostStatus.BOOTING,
                         transitionStartedAtMs = event.nowMs,
                         consecutiveFailures = 0,
-                        errorMessage = null,
+                        errorMessage = preservedAuthError(state),
                     )
                 }
             }
@@ -85,7 +102,7 @@ object HostStateMachine {
                         status = HostStatus.ONLINE,
                         transitionStartedAtMs = null,
                         consecutiveFailures = 0,
-                        errorMessage = null,
+                        errorMessage = preservedAuthError(state),
                         resolvedIp = event.ip,
                     )
 
@@ -121,7 +138,7 @@ object HostStateMachine {
                         status = HostStatus.WAITING_LOGIN,
                         transitionStartedAtMs = null,
                         consecutiveFailures = 0,
-                        errorMessage = null,
+                        errorMessage = preservedAuthError(state),
                         resolvedIp = event.ip,
                     )
 
@@ -137,7 +154,7 @@ object HostStateMachine {
                                 status = HostStatus.WAITING_LOGIN,
                                 transitionStartedAtMs = null,
                                 consecutiveFailures = 0,
-                                errorMessage = null,
+                                errorMessage = preservedAuthError(state),
                                 resolvedIp = event.ip,
                             )
                         } else {
@@ -186,7 +203,7 @@ object HostStateMachine {
                                 status = HostStatus.OFF,
                                 transitionStartedAtMs = null,
                                 consecutiveFailures = 0,
-                                errorMessage = null,
+                                errorMessage = preservedAuthError(state),
                             )
                         } else {
                             state.copy(consecutiveFailures = failures)

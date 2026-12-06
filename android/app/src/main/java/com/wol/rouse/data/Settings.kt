@@ -111,6 +111,56 @@ object SettingsMigration {
     }
 
     fun encode(hosts: List<Host>): String = json.encodeToString(hosts)
+
+    /**
+     * Pure helper: adds newHost or updates an existing host whose normalized MAC matches,
+     * preserving existing host UUID and cachedIp while updating name and apiKey.
+     */
+    fun upsertByMac(
+        current: List<Host>,
+        newHost: Host,
+        uuidFactory: () -> String = { UUID.randomUUID().toString() },
+    ): AddOrUpdateHostResult {
+        val normalizedMac = MacAddress.normalize(newHost.mac)
+        val mutable = current.toMutableList()
+        val existingIdx = mutable.indexOfFirst {
+            MacAddress.normalizeOrNull(it.mac) == normalizedMac
+        }
+        return if (existingIdx >= 0) {
+            val existing = mutable[existingIdx]
+            val updated = existing.copy(
+                name = newHost.name.trim().ifEmpty { existing.name },
+                mac = normalizedMac,
+                fixedIp = newHost.fixedIp.trim(),
+                broadcastOverride = newHost.broadcastOverride.trim(),
+                bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
+                apiKey = newHost.effectiveApiKey.trim().ifEmpty { existing.effectiveApiKey },
+                token = "",
+            )
+            mutable[existingIdx] = updated
+            AddOrUpdateHostResult.UpdatedExisting(updated, mutable.toList())
+        } else {
+            val existingIds = mutable.map { it.id }.toSet()
+            var nextId = newHost.id.trim().takeIf { isValidUuid(it) && it !in existingIds }
+                ?: uuidFactory()
+            while (nextId in existingIds) {
+                nextId = uuidFactory()
+            }
+            val added = newHost.copy(
+                id = nextId,
+                name = newHost.name.trim().ifEmpty { "Windows 主機" },
+                mac = normalizedMac,
+                fixedIp = newHost.fixedIp.trim(),
+                broadcastOverride = newHost.broadcastOverride.trim(),
+                bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
+                apiKey = newHost.effectiveApiKey.trim(),
+                token = "",
+                cachedIp = null,
+            )
+            mutable.add(added)
+            AddOrUpdateHostResult.Added(added, mutable.toList())
+        }
+    }
 }
 
 class SettingsRepository(
@@ -141,50 +191,16 @@ class SettingsRepository(
      * Adds a new host or updates an existing host if a host with the same normalized MAC already exists.
      */
     suspend fun addOrUpdateByMac(newHost: Host): AddOrUpdateHostResult {
-        val normalizedMac = MacAddress.normalize(newHost.mac)
         var result: AddOrUpdateHostResult? = null
         dataStore.edit { preferences ->
-            val current = SettingsMigration.decodeAndMigrate(preferences[HOSTS_JSON_KEY], uuidFactory)
-                .hosts.toMutableList()
-            val existingIdx = current.indexOfFirst {
-                MacAddress.normalizeOrNull(it.mac) == normalizedMac
+            val current = SettingsMigration.decodeAndMigrate(preferences[HOSTS_JSON_KEY], uuidFactory).hosts
+            val upserted = SettingsMigration.upsertByMac(current, newHost, uuidFactory)
+            val allHosts = when (upserted) {
+                is AddOrUpdateHostResult.Added -> upserted.allHosts
+                is AddOrUpdateHostResult.UpdatedExisting -> upserted.allHosts
             }
-            if (existingIdx >= 0) {
-                val existing = current[existingIdx]
-                val updated = existing.copy(
-                    name = newHost.name.trim().ifEmpty { existing.name },
-                    mac = normalizedMac,
-                    fixedIp = newHost.fixedIp.trim(),
-                    broadcastOverride = newHost.broadcastOverride.trim(),
-                    bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
-                    apiKey = newHost.effectiveApiKey.trim().ifEmpty { existing.effectiveApiKey },
-                    token = "",
-                )
-                current[existingIdx] = updated
-                preferences[HOSTS_JSON_KEY] = SettingsMigration.encode(current)
-                result = AddOrUpdateHostResult.UpdatedExisting(updated, current.toList())
-            } else {
-                val existingIds = current.map { it.id }.toSet()
-                var nextId = newHost.id.trim().takeIf { SettingsMigration.isValidUuid(it) && it !in existingIds }
-                    ?: uuidFactory()
-                while (nextId in existingIds) {
-                    nextId = uuidFactory()
-                }
-                val added = newHost.copy(
-                    id = nextId,
-                    name = newHost.name.trim().ifEmpty { "Windows 主機" },
-                    mac = normalizedMac,
-                    fixedIp = newHost.fixedIp.trim(),
-                    broadcastOverride = newHost.broadcastOverride.trim(),
-                    bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
-                    apiKey = newHost.effectiveApiKey.trim(),
-                    token = "",
-                    cachedIp = null,
-                )
-                current.add(added)
-                preferences[HOSTS_JSON_KEY] = SettingsMigration.encode(current)
-                result = AddOrUpdateHostResult.Added(added, current.toList())
-            }
+            preferences[HOSTS_JSON_KEY] = SettingsMigration.encode(allHosts)
+            result = upserted
         }
         return requireNotNull(result)
     }

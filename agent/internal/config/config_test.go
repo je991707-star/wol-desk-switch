@@ -134,3 +134,54 @@ func TestLoadOrInitWithLegacyGoCopiesWithoutDeletingOldFile(t *testing.T) {
 		t.Fatalf("config mismatch: got %+v want %+v", cfg2, cfg)
 	}
 }
+
+func TestRegenerateAPIKeyPreservesMacPortAndWritesAtomically(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	orig := Config{
+		APIKey: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		MAC:    "02:00:00:00:00:09",
+		Port:   47800,
+	}
+	if err := SaveAtomic(cfgPath, orig); err != nil {
+		t.Fatalf("SaveAtomic: %v", err)
+	}
+
+	next, err := RegenerateAPIKey(cfgPath)
+	if err != nil {
+		t.Fatalf("RegenerateAPIKey: %v", err)
+	}
+	if len(next.APIKey) != 32 {
+		t.Fatalf("expected 32-char hex key, got len=%d (%q)", len(next.APIKey), next.APIKey)
+	}
+	if next.APIKey == orig.APIKey {
+		t.Fatalf("expected regenerated key to differ from original")
+	}
+	if next.MAC != orig.MAC || next.Port != orig.Port {
+		t.Fatalf("expected MAC/Port preserved: got %+v want MAC=%s Port=%d", next, orig.MAC, orig.Port)
+	}
+
+	// Reload from disk and verify no leftover temp files exist
+	loaded, err := LoadReadOnly(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadReadOnly: %v", err)
+	}
+	if loaded != next {
+		t.Fatalf("reloaded config mismatch: got %+v want %+v", loaded, next)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config.json" {
+		t.Fatalf("unexpected files left in dir after atomic save: %v", entries)
+	}
+
+	// Verify KeyStore reload picks up new key
+	ks := NewKeyStore(orig.APIKey)
+	changed, err := ks.ReloadFromFile(cfgPath)
+	if err != nil || !changed || ks.Get() != next.APIKey {
+		t.Fatalf("KeyStore.ReloadFromFile: changed=%v err=%v key=%q want=%q", changed, err, ks.Get(), next.APIKey)
+	}
+}

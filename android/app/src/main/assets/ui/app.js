@@ -62,6 +62,7 @@
   var detailPowerCaption = document.getElementById("detail-power-caption");
 
   var detailMonitorStage = document.getElementById("detail-monitor-stage");
+  var panelSpecs = document.getElementById("panel-specs");
   var blockCpu = document.getElementById("block-cpu");
   var computeDivider = document.getElementById("compute-divider");
   var blockGpu = document.getElementById("block-gpu");
@@ -384,14 +385,25 @@
   detailBootSegs = buildSegmentedRing(detailBootRing, 92, 92, 85, 16, 6, 6);
 
   // ==================== Per-host 錯誤卡片 5 秒自動消失 ====================
+  var API_KEY_INVALID_TEXT = "API Key 已失效，請重新掃描";
+
   function syncHostErrorTimers(hosts) {
     var activeIds = {};
     for (var i = 0; i < hosts.length; i++) {
       var h = hosts[i];
       activeIds[h.id] = true;
-      var text = formatErrorMessage(h.errorMessage);
       var entry = hostErrorTrack[h.id];
 
+      // 401 API Key invalid error stays visible until rescan recovery (no 5s auto-dismiss)
+      if (h.apiKeyInvalid) {
+        if (entry) {
+          if (entry.timer !== null) clearTimeout(entry.timer);
+          delete hostErrorTrack[h.id];
+        }
+        continue;
+      }
+
+      var text = formatErrorMessage(h.errorMessage);
       if (!text) {
         if (entry) {
           if (entry.timer !== null) clearTimeout(entry.timer);
@@ -435,7 +447,9 @@
   }
 
   function activeErrorForHost(host) {
-    if (!host || !host.errorMessage) return "";
+    if (!host) return "";
+    if (host.apiKeyInvalid) return API_KEY_INVALID_TEXT;
+    if (!host.errorMessage) return "";
     var entry = hostErrorTrack[host.id];
     if (entry && entry.dismissed) return "";
     return formatErrorMessage(host.errorMessage);
@@ -683,10 +697,20 @@
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "error-card-close";
-    closeBtn.textContent = "關閉";
-    closeBtn.addEventListener("click", function () {
-      dismissHostError(host.id);
-    });
+    if (host.apiKeyInvalid) {
+      closeBtn.textContent = "重新掃描";
+      closeBtn.addEventListener("click", function () {
+        var b = bridge();
+        if (b && b.onScanQrCode) {
+          b.onScanQrCode("rescan", host.id);
+        }
+      });
+    } else {
+      closeBtn.textContent = "關閉";
+      closeBtn.addEventListener("click", function () {
+        dismissHostError(host.id);
+      });
+    }
 
     card.appendChild(span);
     card.appendChild(closeBtn);
@@ -856,15 +880,23 @@
     updateSegments(cpuSegs, 0, -1);
     updateSegments(gpuSegs, 0, -1);
     hideAllSpecRows();
+    panelSpecs.classList.remove("hidden");
     metricsEmptyHint.textContent = "讀取監控資料中…";
     metricsEmptyHint.classList.remove("hidden");
   }
 
   function renderDetailErrorCard(host) {
+    if (host && host.apiKeyInvalid) {
+      detailErrorText.textContent = API_KEY_INVALID_TEXT;
+      btnDetailErrorClose.textContent = "重新掃描";
+      detailErrorCard.classList.remove("hidden");
+      return;
+    }
+
     var hostErr = activeErrorForHost(host);
     var metrics = host ? metricsByHost[host.id] : null;
     var authErr = (!detailAuthErrorDismissed && metrics && metrics.state === "unauthorized")
-      ? (metrics.message || "API Key 錯誤")
+      ? (metrics.message || API_KEY_INVALID_TEXT)
       : "";
 
     var msg = hostErr || authErr;
@@ -874,12 +906,23 @@
       return;
     }
 
+    btnDetailErrorClose.textContent = "關閉";
     detailErrorText.textContent = msg;
     detailErrorCard.classList.remove("hidden");
   }
 
   function renderDetailMetrics(host) {
     if (!host) return;
+    if (host.apiKeyInvalid) {
+      if (!detailHasMetrics) {
+        hideAllSpecRows();
+        panelSpecs.classList.add("hidden");
+      }
+      renderDetailErrorCard(host);
+      return;
+    }
+
+    panelSpecs.classList.remove("hidden");
     var payload = metricsByHost[host.id];
     if (!payload || payload.state === "idle") {
       if (!detailHasMetrics) {
@@ -894,7 +937,7 @@
     if (payload.state === "unauthorized") {
       if (!detailHasMetrics) {
         hideAllSpecRows();
-        metricsEmptyHint.textContent = payload.message || "API Key 錯誤";
+        metricsEmptyHint.textContent = payload.message || API_KEY_INVALID_TEXT;
         metricsEmptyHint.classList.remove("hidden");
       }
       renderDetailErrorCard(host);
@@ -1040,6 +1083,14 @@
         holdBtnLabel.textContent = "關機中…";
         detailStatusLed.className = "led led-red led-blink";
         detailStatusText.textContent = "關機中";
+      } else if (host.apiKeyInvalid) {
+        cancelHoldShutdown();
+        detailMonitorStage.classList.remove("is-dimmed");
+        btnHoldShutdown.classList.add("is-disabled");
+        btnHoldShutdown.disabled = true;
+        holdBtnLabel.textContent = "長按關機";
+        detailStatusLed.className = "led led-green";
+        detailStatusText.textContent = "已開機";
       } else {
         detailMonitorStage.classList.remove("is-dimmed");
         btnHoldShutdown.classList.remove("is-disabled");
@@ -1780,6 +1831,13 @@
   btnDetailErrorClose.addEventListener("click", function () {
     var host = selectedHost();
     if (!host) return;
+    if (host.apiKeyInvalid) {
+      var b = bridge();
+      if (b && b.onScanQrCode) {
+        b.onScanQrCode("rescan", host.id);
+      }
+      return;
+    }
     if (activeErrorForHost(host)) {
       dismissHostError(host.id);
     } else {
@@ -1932,20 +1990,47 @@
       var currentMac = normalizeMac(host.mac);
 
       if (scannedMac && currentMac && scannedMac !== currentMac) {
-        settingsErrorText.textContent = "這個 QR Code 屬於另一台主機";
-        settingsErrorCard.classList.remove("hidden");
+        if (appState && appState.screen === "SETTINGS") {
+          settingsErrorText.textContent = "這個 QR Code 屬於另一台主機";
+          settingsErrorCard.classList.remove("hidden");
+        } else {
+          showToast("這個 QR Code 屬於另一台主機");
+        }
         return;
       }
 
       settingsErrorCard.classList.add("hidden");
       settingsErrorText.textContent = "";
-      if (res.hostname && res.hostname.trim()) {
-        setName.value = res.hostname.trim();
+
+      var nextName = (res.hostname && res.hostname.trim()) ? res.hostname.trim() : (host.name || "Windows 主機");
+      var nextApiKey = (res.apiKey && res.apiKey.trim()) ? res.apiKey.trim() : (host.apiKey || "");
+      var onSettings = !!(appState && appState.screen === "SETTINGS");
+      var nextFixedIp = onSettings ? setFixedIp.value.trim() : (host.fixedIp || "");
+      var nextBroadcast = onSettings ? setBroadcast.value.trim() : (host.broadcastOverride || "");
+      var parsedTimeout = onSettings ? parseInt(setTimeoutInput.value.trim(), 10) : (host.bootTimeoutSec || 90);
+      var nextTimeout = (isNaN(parsedTimeout) || parsedTimeout < 10 || parsedTimeout > 600)
+        ? (host.bootTimeoutSec || 90)
+        : parsedTimeout;
+
+      if (onSettings) {
+        setName.value = nextName;
+        setApiKeyWidget.reset(nextApiKey);
       }
-      if (res.apiKey) {
-        setApiKeyWidget.reset(res.apiKey);
+
+      if (nextApiKey) {
+        var savePayload = JSON.stringify({
+          name: nextName,
+          mac: currentMac || scannedMac || host.mac,
+          fixedIp: nextFixedIp,
+          broadcastOverride: nextBroadcast,
+          apiKey: nextApiKey,
+          bootTimeoutSec: nextTimeout
+        });
+        var rb = bridge();
+        if (rb && rb.onSaveHost) {
+          rb.onSaveHost(host.id, savePayload);
+        }
       }
-      showToast("已更新配對資訊，請按右上角儲存");
       return;
     }
 

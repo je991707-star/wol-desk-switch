@@ -17,6 +17,11 @@
   const apiKeyDisplay = document.getElementById('api-key-display');
   const btnToggleKey = document.getElementById('btn-toggle-key');
   const btnCopyKey = document.getElementById('btn-copy-key');
+  const btnRegenKey = document.getElementById('btn-regen-key');
+  const keyRegenConfirm = document.getElementById('key-regen-confirm');
+  const btnRegenCancel = document.getElementById('btn-regen-cancel');
+  const btnRegenOk = document.getElementById('btn-regen-ok');
+  const keyRegenFeedback = document.getElementById('key-regen-feedback');
 
   const phoneConnected = document.getElementById('phone-connected');
   const phoneEmpty = document.getElementById('phone-empty');
@@ -36,6 +41,8 @@
 
   let keyVisible = false;
   let copyTimer = null;
+  let regenBusy = false;
+  let regenFeedbackTimer = null;
   let lastRunningState = null;
 
   let currentReport = null;
@@ -659,6 +666,79 @@
     pollStatus();
   });
 
+  function showRegenFeedback(text, isError, autoClearMs) {
+    if (regenFeedbackTimer !== null) {
+      clearTimeout(regenFeedbackTimer);
+      regenFeedbackTimer = null;
+    }
+    if (!text) {
+      keyRegenFeedback.textContent = '';
+      keyRegenFeedback.className = 'key-regen-feedback hidden';
+      return;
+    }
+    keyRegenFeedback.textContent = text;
+    keyRegenFeedback.className = 'key-regen-feedback' + (isError ? ' is-error' : '');
+    if (autoClearMs > 0) {
+      regenFeedbackTimer = setTimeout(() => {
+        keyRegenFeedback.textContent = '';
+        keyRegenFeedback.className = 'key-regen-feedback hidden';
+        regenFeedbackTimer = null;
+      }, autoClearMs);
+    }
+  }
+
+  function setRegenBusy(busy) {
+    regenBusy = busy;
+    btnRegenKey.disabled = busy;
+    btnRegenOk.disabled = busy;
+    btnRegenCancel.disabled = busy;
+  }
+
+  function openRegenConfirm() {
+    if (regenBusy) return;
+    showRegenFeedback('', false, 0);
+    keyRegenConfirm.classList.remove('hidden');
+  }
+
+  function closeRegenConfirm() {
+    keyRegenConfirm.classList.add('hidden');
+  }
+
+  async function executeRegenKey() {
+    if (regenBusy) return;
+    setRegenBusy(true);
+    showRegenFeedback('正在重新產生 API Key…', false, 0);
+    try {
+      const res = await fetch('/api-key/regenerate', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (data.status === 'cancelled') {
+        closeRegenConfirm();
+        showRegenFeedback(data.message || '已取消', false, 5000);
+        return;
+      }
+      if (!res.ok || data.status !== 'ok' || !data.apiKey) {
+        showRegenFeedback(data.message || `重新產生失敗（HTTP ${res.status}）`, true, 6000);
+        return;
+      }
+      apiKeyDisplay.dataset.key = data.apiKey;
+      renderApiKey();
+      qrImg.src = `/qr.png?t=${Date.now()}`;
+      closeRegenConfirm();
+      showRegenFeedback(data.message || '已重新產生，請用手機重新掃描 QR Code', false, 8000);
+    } catch (err) {
+      showRegenFeedback(`重新產生失敗（${err.message || err}）`, true, 6000);
+    } finally {
+      setRegenBusy(false);
+    }
+  }
+
+  btnRegenKey.addEventListener('click', openRegenConfirm);
+  btnRegenCancel.addEventListener('click', () => {
+    closeRegenConfirm();
+    showRegenFeedback('', false, 0);
+  });
+  btnRegenOk.addEventListener('click', executeRegenKey);
+
   window.applyPairingStatus = applyPairingStatus;
   window.renderDiagnosticsReport = renderDiagnostics;
   window.showDiagnosticsFeedback = showSummaryFeedback;
@@ -666,6 +746,14 @@
   renderApiKey();
   pollStatus();
   setInterval(pollStatus, 2000);
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('regen') === '1') {
+      openRegenConfirm();
+      keyRegenConfirm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  } catch (_) {}
 
   fetchDiagnostics(false).then(() => {
     focusDiagnosticsIfHashed();

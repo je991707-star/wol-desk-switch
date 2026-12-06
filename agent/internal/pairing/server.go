@@ -19,15 +19,18 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 
+	"rouse-host/internal/admin"
 	"rouse-host/internal/diagnostics"
 	"rouse-host/internal/version"
 )
 
 const (
-	ListenAddr = "127.0.0.1:47802"
-	PairURL    = "http://127.0.0.1:47802/pair"
-	DiagURL    = "http://127.0.0.1:47802/pair#diagnostics"
-	QuitURL    = "http://127.0.0.1:47802/quit"
+	ListenAddr   = "127.0.0.1:47802"
+	PairURL      = "http://127.0.0.1:47802/pair"
+	RegenURL     = "http://127.0.0.1:47802/pair?regen=1"
+	DiagURL      = "http://127.0.0.1:47802/pair#diagnostics"
+	QuitURL      = "http://127.0.0.1:47802/quit"
+	ReloadKeyURL = "http://127.0.0.1:47802/reload-key"
 )
 
 //go:embed assets/pair.html assets/pair.css assets/pair.js
@@ -57,12 +60,17 @@ type InfoProvider func() Info
 type StatusProvider func() Status
 type FixFunc func(ctx context.Context, id string) error
 
+type RegenKeyFunc func(ctx context.Context) (string, error)
+type ReloadKeyFunc func() error
+
 type Options struct {
 	InfoProvider   InfoProvider
 	StatusProvider StatusProvider
 	DiagChecker    diagnostics.Checker
 	DiagFixer      FixFunc
 	OnDiagUpdated  func(report diagnostics.Report)
+	OnRegenKey     RegenKeyFunc
+	OnReloadKey    ReloadKeyFunc
 	OnQuit         func()
 	Logger         *slog.Logger
 }
@@ -83,6 +91,12 @@ type fixResponse struct {
 	Status  string              `json:"status"`
 	Message string              `json:"message,omitempty"`
 	Report  *diagnostics.Report `json:"report,omitempty"`
+}
+
+type regenKeyResponse struct {
+	Status  string `json:"status"`
+	APIKey  string `json:"apiKey,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 type Server struct {
@@ -169,6 +183,7 @@ func NewHandler(opts Options) http.Handler {
 	jsBytes, _ := assetFS.ReadFile("assets/pair.js")
 
 	var fixMu sync.Mutex
+	var regenMu sync.Mutex
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +317,72 @@ func NewHandler(opts Options) http.Handler {
 			Status:  "ok",
 			Message: "修正完成",
 			Report:  repPtr,
+		})
+	})
+	mux.HandleFunc("POST /api-key/regenerate", func(w http.ResponseWriter, r *http.Request) {
+		if !isValidLocalRequest(r, true) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if opts.OnRegenKey == nil {
+			writeJSON(w, http.StatusNotImplemented, regenKeyResponse{
+				Status:  "error",
+				Message: "尚未啟用重新產生 API Key 功能",
+			})
+			return
+		}
+		if !regenMu.TryLock() {
+			writeJSON(w, http.StatusConflict, regenKeyResponse{
+				Status:  "busy",
+				Message: "正在重新產生 API Key，請稍候",
+			})
+			return
+		}
+		defer regenMu.Unlock()
+
+		newKey, err := opts.OnRegenKey(r.Context())
+		if errors.Is(err, admin.ErrCancelled) {
+			writeJSON(w, http.StatusOK, regenKeyResponse{
+				Status:  "cancelled",
+				Message: "已取消",
+			})
+			return
+		}
+		if err != nil {
+			logger.Warn("regenerate API key failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, regenKeyResponse{
+				Status:  "error",
+				Message: err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, regenKeyResponse{
+			Status:  "ok",
+			APIKey:  newKey,
+			Message: "已重新產生，請用手機重新掃描 QR Code",
+		})
+	})
+	mux.HandleFunc("POST /reload-key", func(w http.ResponseWriter, r *http.Request) {
+		if !isValidLocalRequest(r, false) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if opts.OnReloadKey == nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{
+				"status": "error",
+			})
+			return
+		}
+		if err := opts.OnReloadKey(); err != nil {
+			logger.Warn("reload API key failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{
+				"status":  "error",
+				"message": err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status": "ok",
 		})
 	})
 	mux.HandleFunc("POST /quit", func(w http.ResponseWriter, r *http.Request) {

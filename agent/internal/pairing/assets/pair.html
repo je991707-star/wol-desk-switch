@@ -68,10 +68,21 @@
                 <div class="key-actions">
                   <button id="btn-toggle-key" type="button" class="outline-btn">顯示</button>
                   <button id="btn-copy-key" type="button" class="outline-btn">複製</button>
+                  <button id="btn-regen-key" type="button" class="outline-btn outline-btn-accent">重新產生</button>
                 </div>
               </div>
             </div>
           </div>
+
+          <div id="key-regen-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="key-regen-confirm-msg">
+            <p id="key-regen-confirm-msg" class="diag-confirm-msg">重新產生後舊的 API Key 會立即失效，手機需要重新掃描 QR Code。確定要繼續嗎？</p>
+            <div class="diag-confirm-actions">
+              <button id="btn-regen-cancel" type="button" class="outline-btn">取消</button>
+              <button id="btn-regen-ok" type="button" class="outline-btn outline-btn-accent">確定重新產生</button>
+            </div>
+          </div>
+
+          <p id="key-regen-feedback" class="key-regen-feedback hidden" role="status" aria-live="polite"></p>
         </section>
 
         <div class="col-right">

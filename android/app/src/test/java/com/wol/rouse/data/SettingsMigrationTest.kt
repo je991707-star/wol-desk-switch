@@ -91,4 +91,41 @@ class SettingsMigrationTest {
         assertTrue(res.changed)
         assertTrue(res.hosts.isEmpty())
     }
+
+    @Test
+    fun upsertByMacUpdatesExistingHostKeyAndNameWithoutCreatingDuplicate() {
+        val existingId = "11111111-1111-4111-8111-111111111111"
+        val existing = listOf(
+            Host(
+                id = existingId,
+                name = "主力機",
+                mac = "02:00:00:00:00:01",
+                fixedIp = "192.168.1.105",
+                broadcastOverride = "192.168.1.255",
+                bootTimeoutSec = 90,
+                cachedIp = "192.168.1.105",
+                apiKey = "old-key-1111",
+            ),
+        )
+
+        // Scan QR with same MAC in lowercase/dash format and new API Key + hostname
+        val scanned = Host(
+            name = "DESKTOP-RENAMED",
+            mac = "02-00-00-00-00-01",
+            fixedIp = "192.168.1.105",
+            broadcastOverride = "192.168.1.255",
+            bootTimeoutSec = 90,
+            apiKey = "new-key-2222",
+        )
+
+        val result = SettingsMigration.upsertByMac(existing, scanned)
+        assertTrue(result is AddOrUpdateHostResult.UpdatedExisting)
+        val updated = result as AddOrUpdateHostResult.UpdatedExisting
+        assertEquals(1, updated.allHosts.size)
+        assertEquals(existingId, updated.host.id)
+        assertEquals("DESKTOP-RENAMED", updated.host.name)
+        assertEquals("02:00:00:00:00:01", updated.host.mac)
+        assertEquals("new-key-2222", updated.host.apiKey)
+        assertEquals("192.168.1.105", updated.host.cachedIp)
+    }
 }

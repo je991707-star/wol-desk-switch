@@ -98,13 +98,14 @@ func main() {
 	}
 
 	phoneTracker := api.NewPhoneTracker()
+	keyStore := config.NewKeyStore(cfg.APIKey)
 
 	var apiStateMu sync.RWMutex
 	apiRunning := true
 	apiErrMsg := ""
 
 	apiHandler := api.NewHandler(api.Dependencies{
-		APIKey: cfg.APIKey,
+		APIKeyProvider: keyStore.Get,
 		HealthProvider: func(rctx context.Context) api.HealthResponse {
 			up, _ := host.UptimeWithContext(rctx)
 			return api.HealthResponse{
@@ -156,7 +157,7 @@ func main() {
 	pairServer = pairing.NewServer(pairing.Options{
 		InfoProvider: func() pairing.Info {
 			return pairing.Info{
-				APIKey:   cfg.APIKey,
+				APIKey:   keyStore.Get(),
 				MAC:      resolveMAC(),
 				Hostname: hostname,
 			}
@@ -189,6 +190,34 @@ func main() {
 			if rep.Supported {
 				tray.SetWarningCount(rep.FailCount)
 			}
+		},
+		OnRegenKey: func(_ context.Context) (string, error) {
+			updated, regenErr := config.RegenerateAPIKey(cfgPath)
+			if regenErr != nil {
+				if errors.Is(regenErr, os.ErrPermission) {
+					if uacErr := admin.LaunchElevatedRegenKey(logger); uacErr != nil {
+						return "", uacErr
+					}
+					if _, rErr := keyStore.ReloadFromFile(cfgPath); rErr != nil {
+						return "", fmt.Errorf("reload regenerated config: %w", rErr)
+					}
+					return keyStore.Get(), nil
+				}
+				return "", regenErr
+			}
+			keyStore.Set(updated.APIKey)
+			logger.Info("API Key 已重新產生", "time", time.Now().Format(time.RFC3339))
+			return updated.APIKey, nil
+		},
+		OnReloadKey: func() error {
+			changed, rErr := keyStore.ReloadFromFile(cfgPath)
+			if rErr != nil {
+				return rErr
+			}
+			if changed {
+				logger.Info("已即時套用重新產生的 API Key", "time", time.Now().Format(time.RFC3339))
+			}
+			return nil
 		},
 		OnQuit: func() {
 			logger.Info("received loopback /quit request; shutting down")
@@ -223,6 +252,7 @@ func main() {
 	tray.Run(tray.Options{
 		Port:         cfg.Port,
 		PairURL:      pairing.PairURL,
+		RegenURL:     pairing.RegenURL,
 		DiagURL:      pairing.DiagURL,
 		LogDir:       logDir,
 		InitialError: initialErr,
@@ -295,6 +325,22 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 			logger.Error("subcommand --quit failed", "err", err)
 			fmt.Fprintln(os.Stderr, err)
 			return true, 1
+		}
+		return true, 0
+
+	case "--regen-key":
+		cfgPath := config.DefaultConfigPath()
+		logger.Info("running subcommand", "cmd", "--regen-key")
+		if _, err := config.RegenerateAPIKey(cfgPath); err != nil {
+			logger.Error("subcommand --regen-key failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		logger.Info("API Key 已重新產生", "time", time.Now().Format(time.RFC3339))
+		if admin.NotifyReloadKey(pairing.ReloadKeyURL, logger) {
+			fmt.Println("API Key 已重新產生（執行中的 Rouse Host 已即時套用）")
+		} else {
+			fmt.Println("API Key 已重新產生（Rouse Host 目前未執行，將於下次啟動時套用）")
 		}
 		return true, 0
 

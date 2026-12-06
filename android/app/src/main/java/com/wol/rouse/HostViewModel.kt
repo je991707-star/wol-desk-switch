@@ -106,7 +106,7 @@ class HostViewModel(
     private val healthPollingJobs = mutableMapOf<String, Job>()
     private val metricsPollingJobs = mutableMapOf<String, Pair<Long, Job>>() // hostId -> (intervalMs, Job)
     private var tickerJob: Job? = null
-    private val lastConfigSignatures = mutableMapOf<String, Pair<String?, String>>()
+    private val lastConfigSignatures = mutableMapOf<String, Triple<String?, String, String>>()
     private var isInForeground: Boolean = false
     private var metricsSeq: Long = 0L
     private var toastSeq: Long = 0L
@@ -138,12 +138,17 @@ class HostViewModel(
             settingsRepository.hostsFlow.collect { hosts ->
                 val hostIds = hosts.map { it.id }
                 val changedIds = mutableSetOf<String>()
+                val keyChangedIds = mutableSetOf<String>()
 
                 for (host in hosts) {
-                    val sig = MacAddress.normalizeOrNull(host.mac) to host.fixedIp.trim()
+                    val sig = Triple(MacAddress.normalizeOrNull(host.mac), host.fixedIp.trim(), host.effectiveApiKey)
                     val prev = lastConfigSignatures[host.id]
-                    if (prev != null && prev != sig) {
-                        changedIds.add(host.id)
+                    if (prev != null) {
+                        if (prev.first != sig.first || prev.second != sig.second) {
+                            changedIds.add(host.id)
+                        } else if (prev.third != sig.third) {
+                            keyChangedIds.add(host.id)
+                        }
                     }
                     lastConfigSignatures[host.id] = sig
                 }
@@ -153,6 +158,9 @@ class HostViewModel(
                     var nextMachines = MultiHostStateReducer.syncHosts(current.machines, hostIds)
                     for (id in changedIds) {
                         nextMachines = MultiHostStateReducer.reduce(nextMachines, id, HostEvent.HostConfigChanged)
+                    }
+                    for (id in keyChangedIds) {
+                        nextMachines = MultiHostStateReducer.reduce(nextMachines, id, HostEvent.AuthRecovered)
                     }
 
                     val nextDiag = LinkedHashMap<String, HostDiagnostics>(hosts.size)
@@ -189,8 +197,16 @@ class HostViewModel(
                     )
                 }
 
-                // Prune stale metrics entries for deleted hosts
-                _metricsState.update { map -> map.filterKeys { it in hostIds } }
+                // Prune stale metrics entries for deleted hosts and reset unauthorized entries on key update
+                _metricsState.update { map ->
+                    val filtered = map.filterKeys { it in hostIds }.toMutableMap()
+                    for (id in keyChangedIds) {
+                        if (filtered[id]?.state == "unauthorized") {
+                            filtered[id] = MetricsUiPayload(state = "idle", seq = ++metricsSeq)
+                        }
+                    }
+                    filtered.toMap()
+                }
 
                 if (isInForeground) {
                     syncHealthPolling(immediate = changedIds.isNotEmpty())
@@ -284,13 +300,21 @@ class HostViewModel(
         viewModelScope.launch {
             when (val res = settingsRepository.addOrUpdateByMac(draft)) {
                 is AddOrUpdateHostResult.UpdatedExisting -> {
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        current.copy(
+                            machines = MultiHostStateReducer.reduce(current.machines, res.host.id, HostEvent.AuthRecovered),
                             selectedHostId = res.host.id,
                             screen = AppScreen.DETAIL,
                             toastMessage = "已更新：${res.host.name}",
                             toastSeq = ++toastSeq,
                         )
+                    }
+                    _metricsState.update { map ->
+                        if (map[res.host.id]?.state == "unauthorized") {
+                            map + (res.host.id to MetricsUiPayload(state = "idle", seq = ++metricsSeq))
+                        } else {
+                            map
+                        }
                     }
                     restartHostHealthPolling(res.host.id, immediate = true)
                     syncMetricsPolling()
@@ -333,10 +357,20 @@ class HostViewModel(
             settingsRepository.updateHost(updated)
             _uiState.update { current ->
                 current.copy(
+                    machines = MultiHostStateReducer.reduce(current.machines, hostId, HostEvent.AuthRecovered),
                     screen = AppScreen.DETAIL,
                     selectedHostId = hostId,
                     diagnostics = current.diagnostics + (hostId to current.diagnosticsFor(hostId).copy(wolErrorMessage = null)),
+                    toastMessage = if (current.machineFor(hostId).apiKeyInvalid) "已更新：${updated.name}" else current.toastMessage,
+                    toastSeq = if (current.machineFor(hostId).apiKeyInvalid) ++toastSeq else current.toastSeq,
                 )
+            }
+            _metricsState.update { map ->
+                if (map[hostId]?.state == "unauthorized") {
+                    map + (hostId to MetricsUiPayload(state = "idle", seq = ++metricsSeq))
+                } else {
+                    map
+                }
             }
             restartHostHealthPolling(hostId, immediate = true)
             syncMetricsPolling()
@@ -432,7 +466,8 @@ class HostViewModel(
     fun onConfirmShutdown(hostId: String) {
         val snapshot = _uiState.value
         val host = snapshot.hostById(hostId) ?: return
-        if (snapshot.machineFor(hostId).status != HostStatus.ONLINE) return
+        val machine = snapshot.machineFor(hostId)
+        if (machine.status != HostStatus.ONLINE || machine.apiKeyInvalid) return
 
         val targetIp = snapshot.activeTargetIpFor(host).orEmpty()
         if (!NetworkMath.isValidIpv4(targetIp)) {
@@ -477,10 +512,21 @@ class HostViewModel(
                             machines = MultiHostStateReducer.reduce(
                                 current.machines,
                                 hostId,
-                                HostEvent.ShutdownRequestFailed("API Key 錯誤"),
+                                HostEvent.AuthFailed,
                             ),
                         )
                     }
+                    _metricsState.update {
+                        it + (
+                            hostId to MetricsUiPayload(
+                                state = "unauthorized",
+                                message = HostStateMachine.API_KEY_INVALID_MESSAGE,
+                                data = null,
+                                seq = ++metricsSeq,
+                            )
+                            )
+                    }
+                    syncMetricsPolling()
                 }
 
                 is ShutdownResult.Failure -> {
@@ -662,13 +708,17 @@ class HostViewModel(
             when (snap.screen) {
                 AppScreen.DETAIL -> {
                     val selId = snap.selectedHostId
-                    if (selId != null && snap.machineFor(selId).status == HostStatus.ONLINE) {
-                        desired[selId] = DETAIL_METRICS_INTERVAL_MS
+                    if (selId != null) {
+                        val m = snap.machineFor(selId)
+                        if (m.status == HostStatus.ONLINE && !m.apiKeyInvalid) {
+                            desired[selId] = DETAIL_METRICS_INTERVAL_MS
+                        }
                     }
                 }
                 AppScreen.LIST -> {
                     for (host in snap.hosts) {
-                        if (snap.machineFor(host.id).status == HostStatus.ONLINE) {
+                        val m = snap.machineFor(host.id)
+                        if (m.status == HostStatus.ONLINE && !m.apiKeyInvalid) {
                             desired[host.id] = LIST_METRICS_INTERVAL_MS
                         }
                     }
@@ -710,31 +760,62 @@ class HostViewModel(
                 while (isActive && isInForeground) {
                     val curSnap = _uiState.value
                     val curHost = curSnap.hostById(hostId) ?: break
-                    if (curSnap.machineFor(hostId).status != HostStatus.ONLINE) break
+                    val curMachine = curSnap.machineFor(hostId)
+                    if (curMachine.status != HostStatus.ONLINE || curMachine.apiKeyInvalid) break
                     val ip = curSnap.activeTargetIpFor(curHost)
                     if (ip != null) {
-                        val payload = when (val res = networkClient.fetchMetrics(ip, curHost.effectiveApiKey)) {
-                            is MetricsFetchResult.Success -> MetricsUiPayload(
-                                state = "ok",
-                                message = null,
-                                data = res.payload,
-                                seq = ++metricsSeq,
-                            )
-                            MetricsFetchResult.Unauthorized -> MetricsUiPayload(
-                                state = "unauthorized",
-                                message = "API Key 錯誤",
-                                data = null,
-                                seq = ++metricsSeq,
-                            )
-                            is MetricsFetchResult.Failure -> MetricsUiPayload(
-                                state = "unavailable",
-                                message = "暫無資料",
-                                data = null,
-                                seq = ++metricsSeq,
-                            )
-                        }
-                        if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
-                            _metricsState.update { it + (hostId to payload) }
+                        when (val res = networkClient.fetchMetrics(ip, curHost.effectiveApiKey)) {
+                            is MetricsFetchResult.Success -> {
+                                if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
+                                    _metricsState.update {
+                                        it + (
+                                            hostId to MetricsUiPayload(
+                                                state = "ok",
+                                                message = null,
+                                                data = res.payload,
+                                                seq = ++metricsSeq,
+                                            )
+                                            )
+                                    }
+                                }
+                            }
+                            MetricsFetchResult.Unauthorized -> {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        machines = MultiHostStateReducer.reduce(
+                                            current.machines,
+                                            hostId,
+                                            HostEvent.AuthFailed,
+                                        ),
+                                    )
+                                }
+                                _metricsState.update {
+                                    it + (
+                                        hostId to MetricsUiPayload(
+                                            state = "unauthorized",
+                                            message = HostStateMachine.API_KEY_INVALID_MESSAGE,
+                                            data = null,
+                                            seq = ++metricsSeq,
+                                        )
+                                        )
+                                }
+                                syncMetricsPolling()
+                                break
+                            }
+                            is MetricsFetchResult.Failure -> {
+                                if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
+                                    _metricsState.update {
+                                        it + (
+                                            hostId to MetricsUiPayload(
+                                                state = "unavailable",
+                                                message = "暫無資料",
+                                                data = null,
+                                                seq = ++metricsSeq,
+                                            )
+                                            )
+                                    }
+                                }
+                            }
                         }
                     }
                     delay(intervalMs)

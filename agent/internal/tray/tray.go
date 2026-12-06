@@ -18,6 +18,7 @@ const themePollInterval = 10 * time.Second
 type Options struct {
 	Port         int
 	PairURL      string
+	RegenURL     string
 	DiagURL      string
 	LogDir       string
 	InitialError string
@@ -107,12 +108,17 @@ func Run(opts Options) {
 			}
 		}()
 
+		regenURL := opts.RegenURL
+		if regenURL == "" && opts.PairURL != "" {
+			regenURL = opts.PairURL + "?regen=1"
+		}
 		diagURL := opts.DiagURL
 		if diagURL == "" && opts.PairURL != "" {
 			diagURL = opts.PairURL + "#diagnostics"
 		}
 
 		mPair := systray.AddMenuItem("顯示配對 QR Code", "在瀏覽器開啟本機配對頁面")
+		mRegen := systray.AddMenuItem("重新產生 API Key", "開啟配對頁並確認重新產生 API Key")
 		mDiag := systray.AddMenuItem("WOL 檢查", "檢查 Windows WOL 與手機連線設定")
 		mLogs := systray.AddMenuItem("開啟日誌資料夾", "開啟 Rouse Host 日誌目錄")
 		mAuto := systray.AddMenuItemCheckbox("開機時自動啟動", "登入時自動啟動 Rouse Host", false)
@@ -139,6 +145,11 @@ func Run(opts Options) {
 				case <-mPair.ClickedCh:
 					if err := OpenURL(opts.PairURL); err != nil {
 						logger.Warn("open pairing url failed", "err", err)
+					}
+
+				case <-mRegen.ClickedCh:
+					if err := OpenURL(regenURL); err != nil {
+						logger.Warn("open regen-key url failed", "err", err)
 					}
 
 				case <-mDiag.ClickedCh:
