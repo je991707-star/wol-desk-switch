@@ -1,95 +1,183 @@
-# Rouse（桌上開機鍵＋即時效能監控）
+# Rouse
 
-把一台閒置的 Android 手機放在桌上，作為 Windows 桌機的專用 Wake-on-LAN 開關機按鈕與即時效能監控儀表板。
+將閒置的 Android 手機（Android 7.0 以上）作為 Windows 主機的桌上型 Wake-on-LAN 開關機按鈕與即時效能監控終端，僅在區網內運作。
 
-> **⚠️ Pre-alpha：功能尚未穩定，可能隨時變更**
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.26.0-00ADD8.svg)](agent/go.mod)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF.svg)](android/gradle/libs.versions.toml)
+[![Android](https://img.shields.io/badge/Android-API%2024%2B-3DDC84.svg)](android/app/build.gradle.kts)
+<!-- TODO: 請補充 CI Build Status / GitHub Release / Code Coverage 等徽章 -->
+
+<!-- 請替換成實際截圖 -->
+![Rouse 介面預覽](docs/images/screenshot-placeholder.png)
+
+> 目前版本處於 Pre-alpha 階段（`v0.0.0-prealpha2`），架構與介面仍可能調整。
 
 ---
 
-## 介面預覽（範例假資料）
+## 功能特色
 
-| Android 監控儀表板（直向） | Windows 本機配對與 WOL 檢查頁 |
-|---|---|
-| ![Android 監控儀表板](docs/design/compare/主畫面（直向%20—%20監控儀表板）.png) | ![Windows 配對與 WOL 檢查頁](docs/design/compare-windows/WolAgent（1280×800%20—%20全部通過）.png) |
+### Android App（Rouse）
+- **多主機管理**：支援管理多台 Windows 主機，每台主機具備獨立狀態機與輪詢週期，首頁以兩欄面板呈現各主機狀態與 CPU 使用率。
+- **五狀態電源控制**：依 `/health` 與 ICMPv4 ping 判斷 `OFF`、`BOOTING`、`WAITING_LOGIN`（已開機但停在 Windows 登入畫面）、`ONLINE`、`SHUTTING_DOWN`，開機發送 UDP port 9 / 7 Magic Packet，關機採 2 秒長按加底部確認防誤觸。
+- **前景即時效能監控**：主機在線且 App 在前景時，詳情頁每 2 秒（列表頁每 5 秒）輪詢 `/metrics`，顯示 CPU、GPU、記憶體、顯示記憶體、固定磁碟、網路下載／上傳速率與開機時間；離開前景立即停止輪詢。
+- **HTTPS 憑證指紋釘選**：每台主機獨立以 `PinnedCertTrustManager` 驗證憑證 DER SHA-256 指紋與 TLS 1.2+，不信任系統 CA、不退回 HTTP；憑證變更或 API Key 失效（HTTP 401）時持續提示並停止認證請求，須重新掃描 QR Code 恢復。
+- **低階舊機相容**：採全離線本地 WebView（純 Flexbox CSS + ES5 JS + Inline SVG，相容 Android 7.0 Chrome 51，零外部 CDN），內建離線 ZXing QR Code 掃描與固定 IP／`/proc/net/arp` IP 解析。
+
+### Windows 主機端（Rouse Host）
+- **單一行程系統匣常駐**：以 Go 編譯為單一 Windows GUI 執行檔（`rouse-host.exe`），純被動監聽 API，不發送任何 UDP 廣播、多播或 mDNS 探索封包，不安裝核心驅動。
+- **HTTPS 47801 與向後相容 HTTP 47800**：首次啟動自動產生 10 年期 ECDSA P-256 自簽憑證（`server.crt` / `server.key`），以 Windows `PROTECTED_DACL` 限縮私鑰僅供 `SYSTEM`、`Administrators` 與執行使用者讀取；HTTPS 與 HTTP 共用同一組 handler，並可透過 `allow_http` 控制是否停用 HTTP。
+- **本機配對頁與憑證／金鑰輪換**：僅監聽 `127.0.0.1:47802`（不開防火牆），提供 v2 QR Code（含 `cert_sha256`）、API Key 與 HTTPS 憑證手動重新產生（寫暫存檔原子取代並透過記憶體狀態與 `tls.Config.GetCertificate` 不重啟熱生效）。
+- **內建 13 項 Windows WOL 檢查與一鍵修正**：一般使用者權限唯讀檢測快速啟動、網卡喚醒設定、節能乙太網路、網路設定檔與防火牆規則（含 `TCP 47801`），其中 9 項支援透過 UAC 單次提權自動修正。
+- **按需取樣與原生安裝檔**：30 秒無 `/metrics` 請求即暫停效能取樣；提供 Inno Setup 6 繁體中文安裝檔，整合舊版升級遷移、僅限私人網路防火牆規則、開機自動啟動與解除安裝。
 
 ---
 
-## 系統組成與運作方式
+## 安裝步驟
 
-```text
-┌──────────────────────────┐  關機中：按鈕 → UDP 廣播 Magic Packet (9 / 7)  ┌─────────────────────────────┐
-│ Android 手機 App         │ ──────────────────────────────────────────────▶ │ Windows 主機 (Rouse Host)    │
-│ Rouse 離線 WebView       │                                                 │ Go 單一行程系統匣常駐程式     │
-│                          │  每 5 秒 GET /health (HTTPS 47801 / HTTP 47800) │ 0.0.0.0:47801（HTTPS TLS1.2） │
-│  OFF / BOOTING /         │ ◀─────────────────────────────────────────────▶ │ 0.0.0.0:47800（HTTP 相容）    │
-│  WAITING_LOGIN / ONLINE /│  ONLINE 前景每 2 秒 GET /metrics (X-API-Key)    │   /health /metrics /power/*  │
-│  SHUTTING_DOWN           │  長按關機 → POST /power/shutdown                │ 127.0.0.1:47802（僅限本機）   │
-└──────────────────────────┘                                                 │   /pair /qr.png /diagnostics │
-                                                                             └─────────────────────────────┘
+### 方式一：下載預建置檔案（建議）
+
+前往 [GitHub Releases](https://github.com/je991707-star/wol-desk-switch/releases) 下載最新版本與 `SHA256SUMS.txt`：
+
+1. **Windows 主機端（Windows 10 / 11 64-bit，需有線乙太網路）**
+   - 執行 `RouseHost-Setup-0.0.0-prealpha2.exe`（需系統管理員權限）。
+   - 安裝程式會部署至 `C:\Program Files\Rouse\`、初始化設定與自簽憑證，並建立僅限「私人網路」的防火牆規則（`Rouse Host (TCP 47800)`、`Rouse Host (TCP 47801)`、`Rouse Host (ICMPv4 Echo)`）。
+2. **Android 手機端（Android 7.0 / API 24 以上）**
+   - 直接於手機安裝 `rouse-0.0.0-prealpha2-debug.apk`，或透過 ADB 安裝：
+
+```powershell
+adb devices
+adb install -r rouse-0.0.0-prealpha2-debug.apk
 ```
 
-- **Android App（`android/`）**：Rouse 全螢幕常亮離線 WebView 介面（相容 Android 7.0 內建 WebView），支援多台主機管理、每主機獨立 HTTPS 憑證 SHA-256 指紋釘選（不信任系統 CA、不退回 HTTP）、關機與等待登入時為圓形電源鍵，開機且前景時切換為 CPU／GPU／記憶體／顯示記憶體／磁碟／網路即時儀表板與 2 秒長按關機鍵，並支援離線掃描 v2 QR Code 配對。
-- **Windows 主機端（`agent/`，Rouse Host）**：以 Go 撰寫的單一行程系統匣常駐程式（純被動 HTTPS／HTTP API，不發送任何 UDP 廣播或 mDNS 探索封包、不安裝核心驅動），首次啟動自動產生 10 年期 ECDSA P-256 自簽憑證並保護私鑰 ACL，提供區網監控與關機 API、本機配對 QR Code 頁面（支援手動重新產生 API Key 與憑證）與 Windows WOL 設定檢查工具。
+### 方式二：從原始碼建置
+
+前置需求：Go 1.26+、Inno Setup 6（Windows 安裝檔）、JDK 17 / Android SDK（Android App）。
+
+**建置 Windows 主機端與安裝檔：**
+
+```powershell
+# 執行 Go 單元測試
+cd agent
+go test -count=1 ./...
+
+# 回到倉庫根目錄建置 RouseHost-Setup-<版本>.exe
+cd ..
+powershell -ExecutionPolicy Bypass -File ".\agent\installer\build-installer.ps1"
+```
+
+**建置 Android Debug APK：**
+
+```powershell
+cd android
+.\gradlew.bat testDebugUnitTest
+.\gradlew.bat assembleDebug
+```
+
+建置產物位於 `dist/RouseHost-Setup-<版本>.exe` 與 `android/app/build/outputs/apk/debug/rouse-<版本>-debug.apk`。
 
 ---
 
-## 系統需求
+## 使用範例
 
-- **手機端**：Android 7.0（API 24）以上，連線至與主機相同的區網 Wi-Fi（路由器勿開啟 AP／用戶端隔離）。
-- **主機端**：Windows 10 / 11（64-bit）。
-- **網路**：主機需使用**有線乙太網路**連線。
-- **主機板**：BIOS 需支援並開啟 Wake-on-LAN。
+### 1. 初次配對
 
----
+1. 啟動 Windows 系統匣的 **Rouse Host**，於圖示按右鍵選擇「顯示配對 QR Code」，開啟本機 `http://127.0.0.1:47802/pair`。
+2. 在頁面右側「WOL 檢查」確認 Windows 與網卡設定（可修正項目可直接點擊修正；主機板 BIOS 的 Wake on LAN 與關閉 ErP 需手動進 BIOS 設定）。
+3. 在手機開啟 **Rouse**，點選右上角 `+` →「掃描 QR Code」，掃描電腦螢幕上的 QR Code 後按「新增」即可開始使用 HTTPS 加密連線。
 
-## 安裝方式
+### 2. 驗證主機端 API 與 CLI 子指令
 
-請至本專案的 [GitHub Releases](https://github.com/je991707-star/wol-desk-switch/releases) 下載最新版本檔案（建議下載 `SHA256SUMS.txt` 核對雜湊值）：
+```powershell
+# 查看 Rouse Host 版本
+& "C:\Program Files\Rouse\rouse-host.exe" --version
 
-1. **Windows 主機端（Rouse Host）**：
-   - 下載並執行 **`RouseHost-Setup-<版本>.exe`**（繁體中文安裝精靈，需系統管理員權限）。
-   - 安裝程式會自動安裝至 `C:\Program Files\Rouse\`、產生或從舊版遷移 `C:\ProgramData\Rouse\config.json`（保留 API Key）與自簽 HTTPS 憑證（升級不覆寫）、建立僅限「私人網路」的 `Rouse Host (TCP 47800)`、`Rouse Host (TCP 47801)` 與 `Rouse Host (ICMPv4 Echo)` 防火牆規則、設定開機自動啟動，並於首次安裝完成後自動開啟本機配對頁面 `http://127.0.0.1:47802/pair`。
-2. **Android 手機端（Rouse）**：
-   - 下載 **`rouse-<版本>-debug.apk`** 並安裝至手機（需允許安裝未知來源應用程式）。
-   - 開啟 App → 點選右上角「＋」→ 點選「掃描 QR Code」，掃描 Windows 瀏覽器上的配對 QR Code 後按「新增」即可啟用 HTTPS 指紋釘選連線。
+# 手動重新產生 API Key（執行中的 Rouse Host 會即時套用，手機需重新掃描）
+& "C:\Program Files\Rouse\rouse-host.exe" --regen-key
 
----
+# 手動重新產生 HTTPS 自簽憑證（執行中的 HTTPS 伺服器會熱切換，手機需重新掃描）
+& "C:\Program Files\Rouse\rouse-host.exe" --regen-cert
+```
 
-## WOL 前置設定重點
+```bash
+# 本機測試無驗證的健康檢查端點（HTTPS 使用自簽憑證，測試時以 -k 跳過系統 CA 驗證）
+curl -k https://127.0.0.1:47801/health
 
-Wake-on-LAN 需要主機板 BIOS 與 Windows 網卡設定同時就緒：
-
-1. **主機板 BIOS（需手動進入設定）**：
-   - 開啟 Wake on LAN / `Power On By PCI-E`（各廠牌名稱略有不同）。
-   - 關閉 `ErP` / `ErP Ready` / `Deep Sleep`（避免關機後切斷網卡待機供電）。
-2. **Windows 與有線網卡設定**：
-   - 關閉 Windows「快速啟動」（Fast Startup）。
-   - 網卡電源管理勾選「允許此裝置喚醒電腦」與「只允許 Magic 封包喚醒電腦」。
-   - 網卡進階屬性啟用 `Wake on Magic Packet`（與關機喚醒選項如 `Shutdown Wake-On-Lan`／`PME`）、停用節能乙太網路（EEE／Green Ethernet）。
-   - Windows 目前網路設定檔設為「私人網路」，以讓 Rouse Host 防火牆規則生效。
-3. **內建「WOL 檢查」工具**：
-   - Windows 版 Rouse Host 已於本機兩欄式配對頁面右側（`http://127.0.0.1:47802/pair#diagnostics`，亦可從系統匣右鍵點選「WOL 檢查」）內建 13 項唯讀分組診斷（Windows 電源／網路卡／網路〔含 HTTPS port 47801 防火牆規則〕／硬體），全通過組自動收合、異常組自動展開，啟動時會檢查一次並在系統匣提示異常項數。
-   - 針對可自動調整的 Windows／網卡／網路設定檔／防火牆項目（共 9 項），頁面提供「修正」與「全部修正」按鈕，點擊後會透過 Windows UAC 單次提權完成修正。
+# 帶 X-API-Key 查詢效能監控快照
+curl -k -H "X-API-Key: <your-api-key>" https://127.0.0.1:47801/metrics
+```
 
 ---
 
-## 已知限制
+## 環境變數設定
 
-- **筆電喚醒限制**：多數筆記型電腦因硬體與電源設計，可能僅支援從睡眠（S3）喚醒，無法從完全關機（S5）透過 WOL 開機。
-- **登入畫面狀態**：Rouse Host 為登入後執行的系統匣程式；主機開機後停留在 Windows 登入畫面時，手機會透過 ICMPv4 ping 顯示「等待登入」，登入 Windows 後才可進行效能監控與遠端關機。
-- **作業系統支援**：目前僅完整支援 Windows 10 / 11（Go 專案已預留 macOS／Linux 跨平台介面與編譯結構）。
-- **Android Debug 簽章**：預發布版 APK 為 debug 簽章，僅供測試安裝使用。
-- **Windows SmartScreen 警告**：安裝檔尚未進行商業程式碼簽章，下載執行時 Windows Defender SmartScreen 可能會出現未辨識發行者警告。
+執行期**不需要**設定任何環境變數。
+
+### 建置期可選環境變數
+
+| 變數名稱 | 適用階段 | 說明 |
+|---|---|---|
+| `JAVA_HOME` | Android Gradle 建置 | 若系統 PATH 未包含 JDK 17，可指向 Android Studio 內建 JBR（例如 `C:\Program Files\Android\Android Studio\jbr`） |
+
+### 主機端設定檔與檔案路徑（Windows）
+
+Rouse Host 執行期設定統一儲存於 `C:\ProgramData\Rouse\config.json`（首次啟動或安裝時自動建立）：
+
+```json
+{
+  "apiKey": "<auto-generated>",
+  "mac": "",
+  "port": 47800,
+  "allow_http": true
+}
+```
+
+| 欄位／路徑 | 說明 |
+|---|---|
+| `apiKey` | 供 `X-API-Key` 標頭驗證使用的金鑰，由 `crypto/rand` 自動產生 |
+| `mac` | 選填；留空時自動偵測對外有線網卡 MAC，填入則手動覆寫 |
+| `port` | 向後相容 HTTP 監聽埠，預設 `47800`（HTTPS 固定使用 `47801`，本機配對頁固定使用 `127.0.0.1:47802`） |
+| `allow_http` | 是否開啟向後相容 HTTP `47800`，預設 `true`；改為 `false` 後僅開啟 HTTPS `47801` |
+| `C:\ProgramData\Rouse\server.crt` / `server.key` | 自動產生之 ECDSA P-256 自簽憑證與受 ACL 保護之私鑰 |
+| `%LOCALAPPDATA%\Rouse\logs\rouse-host.log` | 執行日誌，由 lumberjack 自動輪替保留 7 天 |
+
+<!-- TODO: 請補充 macOS / Linux 實際支援後的設定檔與日誌路徑驗證說明 -->
 
 ---
 
-## 從原始碼建置
+## 貢獻指南
 
-- Android App 建置、單元測試與 ADB 安裝說明：請參閱 [android/README.md](android/README.md)
-- Windows 主機端（Go，Rouse Host）編譯、跨平台驗證與 Inno Setup 安裝檔建置說明：請參閱 [agent/README.md](agent/README.md)
+歡迎透過 Issue 回報問題或提交 Pull Request。提交變更前請確認以下項目：
+
+1. 先閱讀 [Readme_Architecture.md](Readme_Architecture.md) 與 [docs/architecture.md](docs/architecture.md) 了解專案結構與通訊規範。
+2. 遵守安全與相容性邊界：
+   - Rouse 主機連線一律使用憑證 SHA-256 指紋釘選，不可信任系統 CA、不可退回 HTTP。
+   - Rouse Host 維持純被動架構，不主動發送區網探索或廣播封包。
+   - Android WebView 介面維持純 Flexbox CSS 與 ES5 語法，確保相容 Android 7.0（Chrome 51）且無外部資源依賴。
+3. 變更後請確認測試與建置全數通過：
+   - Go：`cd agent && go test -count=1 ./...`
+   - Android：`cd android && .\gradlew.bat testDebugUnitTest assembleDebug`
+4. 請勿在 commit 中提交真實 MAC 位址、區網 IP、主機名稱、API Key 或 `.crt`／`.key`／`.pem` 檔案。
+
+<!-- TODO: 請補充 Issue 範本、PR 審查流程或分支命名規範 -->
 
 ---
 
-## 授權條款
+## 授權
 
 本專案採用 [MIT License](LICENSE) 授權。
+
+---
+
+## 致謝
+
+本專案使用以下開源套件與資源：
+
+- [fyne.io/systray](https://github.com/fyne-io/systray) — 跨平台系統匣支援
+- [gopsutil](https://github.com/shirou/gopsutil) — 系統效能指標擷取
+- [go-qrcode](https://github.com/skip2/go-qrcode) — 離線 QR Code 產生
+- [lumberjack](https://github.com/natefinch/lumberjack) — 日誌輪替管理
+- [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded) — Android 離線 QR Code 掃描
+- [Inno Setup](https://jrsoftware.org/isinfo.php) 與 [jrsoftware/issrc](https://github.com/jrsoftware/issrc) — Windows 安裝封裝與繁體中文語系檔
+
+<!-- TODO: 請補充其他欲致謝的個人、專案或參考資料 -->
