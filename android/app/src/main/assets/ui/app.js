@@ -122,8 +122,11 @@
   var setErrBroadcast = document.getElementById("set-err-broadcast");
   var setErrTimeout = document.getElementById("set-err-timeout");
 
+  var settingsHttpsHint = document.getElementById("settings-https-hint");
   var settingsErrorCard = document.getElementById("settings-error-card");
   var settingsErrorText = document.getElementById("settings-error-text");
+  var pendingAddCertSha256 = "";
+  var pendingSettingsCertSha256 = "";
 
   var advPanel = document.getElementById("adv-panel");
   var advBody = document.getElementById("adv-body");
@@ -386,6 +389,11 @@
 
   // ==================== Per-host 錯誤卡片 5 秒自動消失 ====================
   var API_KEY_INVALID_TEXT = "API Key 已失效，請重新掃描";
+  var CERT_MISMATCH_TEXT = "主機憑證已變更，請重新掃描";
+
+  function isPersistentAuthError(host) {
+    return !!(host && (host.certMismatch || host.apiKeyInvalid));
+  }
 
   function syncHostErrorTimers(hosts) {
     var activeIds = {};
@@ -394,8 +402,8 @@
       activeIds[h.id] = true;
       var entry = hostErrorTrack[h.id];
 
-      // 401 API Key invalid error stays visible until rescan recovery (no 5s auto-dismiss)
-      if (h.apiKeyInvalid) {
+      // 401 API Key invalid / TLS cert mismatch errors stay visible until rescan recovery (no 5s auto-dismiss)
+      if (isPersistentAuthError(h)) {
         if (entry) {
           if (entry.timer !== null) clearTimeout(entry.timer);
           delete hostErrorTrack[h.id];
@@ -448,6 +456,7 @@
 
   function activeErrorForHost(host) {
     if (!host) return "";
+    if (host.certMismatch) return CERT_MISMATCH_TEXT;
     if (host.apiKeyInvalid) return API_KEY_INVALID_TEXT;
     if (!host.errorMessage) return "";
     var entry = hostErrorTrack[host.id];
@@ -697,7 +706,7 @@
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "error-card-close";
-    if (host.apiKeyInvalid) {
+    if (isPersistentAuthError(host)) {
       closeBtn.textContent = "重新掃描";
       closeBtn.addEventListener("click", function () {
         var b = bridge();
@@ -886,8 +895,8 @@
   }
 
   function renderDetailErrorCard(host) {
-    if (host && host.apiKeyInvalid) {
-      detailErrorText.textContent = API_KEY_INVALID_TEXT;
+    if (isPersistentAuthError(host)) {
+      detailErrorText.textContent = host.certMismatch ? CERT_MISMATCH_TEXT : API_KEY_INVALID_TEXT;
       btnDetailErrorClose.textContent = "重新掃描";
       detailErrorCard.classList.remove("hidden");
       return;
@@ -913,7 +922,7 @@
 
   function renderDetailMetrics(host) {
     if (!host) return;
-    if (host.apiKeyInvalid) {
+    if (isPersistentAuthError(host)) {
       if (!detailHasMetrics) {
         hideAllSpecRows();
         panelSpecs.classList.add("hidden");
@@ -1083,7 +1092,7 @@
         holdBtnLabel.textContent = "關機中…";
         detailStatusLed.className = "led led-red led-blink";
         detailStatusText.textContent = "關機中";
-      } else if (host.apiKeyInvalid) {
+      } else if (isPersistentAuthError(host)) {
         cancelHoldShutdown();
         detailMonitorStage.classList.remove("is-dimmed");
         btnHoldShutdown.classList.add("is-disabled");
@@ -1338,6 +1347,7 @@
     var entering = lastScreen !== "SETTINGS" || lastSettingsHostId !== host.id;
     if (entering) {
       lastSettingsHostId = host.id;
+      pendingSettingsCertSha256 = "";
       setName.value = host.name || "";
       setMac.value = host.mac || "";
       setApiKeyWidget.reset(host.apiKey || "");
@@ -1346,6 +1356,12 @@
       setTimeoutInput.value = String(host.bootTimeoutSec || 90);
       clearSettingsErrors();
       setAdvancedOpen(false);
+    }
+
+    if (host.hasCertPin) {
+      settingsHttpsHint.classList.add("hidden");
+    } else {
+      settingsHttpsHint.classList.remove("hidden");
     }
 
     settingsTitle.textContent = host.name || "主機設定";
@@ -1420,6 +1436,7 @@
       fixedIp: fixedIp,
       broadcastOverride: broadcast,
       apiKey: apiKey,
+      certSha256: pendingSettingsCertSha256,
       bootTimeoutSec: timeoutRaw
     });
 
@@ -1445,6 +1462,7 @@
   }
 
   function resetAddForm() {
+    pendingAddCertSha256 = "";
     addName.value = "";
     addMac.value = "";
     addApiKeyWidget.reset("");
@@ -1529,6 +1547,7 @@
       fixedIp: addFixedIp.value.trim(),
       broadcastOverride: addBroadcast.value.trim(),
       apiKey: addApiKey.value.trim(),
+      certSha256: pendingAddCertSha256,
       bootTimeoutSec: parseInt(addTimeoutInput.value.trim(), 10)
     });
     var b = bridge();
@@ -1831,7 +1850,7 @@
   btnDetailErrorClose.addEventListener("click", function () {
     var host = selectedHost();
     if (!host) return;
-    if (host.apiKeyInvalid) {
+    if (isPersistentAuthError(host)) {
       var b = bridge();
       if (b && b.onScanQrCode) {
         b.onScanQrCode("rescan", host.id);
@@ -2004,6 +2023,7 @@
 
       var nextName = (res.hostname && res.hostname.trim()) ? res.hostname.trim() : (host.name || "Windows 主機");
       var nextApiKey = (res.apiKey && res.apiKey.trim()) ? res.apiKey.trim() : (host.apiKey || "");
+      var nextCertSha256 = (res.certSha256 && res.certSha256.trim()) ? res.certSha256.trim() : "";
       var onSettings = !!(appState && appState.screen === "SETTINGS");
       var nextFixedIp = onSettings ? setFixedIp.value.trim() : (host.fixedIp || "");
       var nextBroadcast = onSettings ? setBroadcast.value.trim() : (host.broadcastOverride || "");
@@ -2013,6 +2033,7 @@
         : parsedTimeout;
 
       if (onSettings) {
+        pendingSettingsCertSha256 = nextCertSha256;
         setName.value = nextName;
         setApiKeyWidget.reset(nextApiKey);
       }
@@ -2024,6 +2045,7 @@
           fixedIp: nextFixedIp,
           broadcastOverride: nextBroadcast,
           apiKey: nextApiKey,
+          certSha256: nextCertSha256,
           bootTimeoutSec: nextTimeout
         });
         var rb = bridge();
@@ -2035,6 +2057,7 @@
     }
 
     // mode === "add"
+    var scannedCertSha256 = (res.certSha256 && res.certSha256.trim()) ? res.certSha256.trim() : "";
     var existing = res.mac ? findHostByMac(res.mac) : null;
     if (existing) {
       var updatePayload = JSON.stringify({
@@ -2043,6 +2066,7 @@
         fixedIp: existing.fixedIp || "",
         broadcastOverride: existing.broadcastOverride || "",
         apiKey: res.apiKey || existing.apiKey || "",
+        certSha256: scannedCertSha256,
         bootTimeoutSec: existing.bootTimeoutSec || 90
       });
       var b = bridge();
@@ -2054,6 +2078,7 @@
 
     addErrorCard.classList.add("hidden");
     addErrorText.textContent = "";
+    pendingAddCertSha256 = scannedCertSha256;
     if (res.hostname) {
       addName.value = res.hostname;
     }

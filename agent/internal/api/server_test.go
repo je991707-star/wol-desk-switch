@@ -2,6 +2,11 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +19,7 @@ import (
 	"rouse-host/internal/config"
 	"rouse-host/internal/metrics"
 	"rouse-host/internal/power"
+	"rouse-host/internal/tlscert"
 )
 
 type stubMetrics struct {
@@ -346,4 +352,122 @@ func TestAPIKeyRotationImmediateAndConcurrentSafe(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestHTTPAndHTTPSReturnIdenticalResponsesAndAllowHTTPFalseDisablesHTTP(t *testing.T) {
+	bundle, err := tlscert.GenerateSelfSigned()
+	if err != nil {
+		t.Fatalf("GenerateSelfSigned: %v", err)
+	}
+	certStore := tlscert.NewCertStore(bundle)
+
+	handler := NewHandler(Dependencies{
+		APIKey: "secret-dual-key",
+		HealthProvider: func(context.Context) HealthResponse {
+			return HealthResponse{Hostname: "DESKTOP-DUAL", MAC: "02:00:00:00:00:01", UptimeSec: 42}
+		},
+		Metrics: stubMetrics{snap: metrics.Snapshot{Ts: "2026-12-06T00:00:00Z", UptimeSec: 42}},
+		Power:   stubPower{cancelRes: power.CancelResult{Cancelled: true}},
+	})
+
+	// 1. allow_http=true -> both HTTP and HTTPS serve identical responses
+	dual, err := StartServers(ServerConfig{
+		HTTPAddr:       "127.0.0.1:0",
+		HTTPSAddr:      "127.0.0.1:0",
+		AllowHTTP:      true,
+		GetCertificate: certStore.GetCertificate,
+		Handler:        handler,
+	})
+	if err != nil {
+		t.Fatalf("StartServers allow_http=true: %v", err)
+	}
+	defer dual.Shutdown(context.Background())
+
+	httpsClient := &http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+				MinVersion:         tls.VersionTLS12,
+				VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+					if len(rawCerts) == 0 || tlscert.FingerprintDER(rawCerts[0]) != bundle.Fingerprint {
+						return errors.New("cert mismatch")
+					}
+					return nil
+				},
+			},
+		},
+	}
+	httpClient := &http.Client{Timeout: 3 * time.Second}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		key    string
+	}{
+		{http.MethodGet, "/health", ""},
+		{http.MethodGet, "/metrics", "secret-dual-key"},
+		{http.MethodGet, "/metrics", "wrong-key"},
+	} {
+		reqHTTP, _ := http.NewRequest(tc.method, "http://"+dual.HTTPAddr+tc.path, nil)
+		reqHTTPS, _ := http.NewRequest(tc.method, "https://"+dual.HTTPSAddr+tc.path, nil)
+		if tc.key != "" {
+			reqHTTP.Header.Set("X-API-Key", tc.key)
+			reqHTTPS.Header.Set("X-API-Key", tc.key)
+		}
+		resHTTP, err := httpClient.Do(reqHTTP)
+		if err != nil {
+			t.Fatalf("HTTP %s %s: %v", tc.method, tc.path, err)
+		}
+		bodyHTTP, _ := io.ReadAll(resHTTP.Body)
+		resHTTP.Body.Close()
+
+		resHTTPS, err := httpsClient.Do(reqHTTPS)
+		if err != nil {
+			t.Fatalf("HTTPS %s %s: %v", tc.method, tc.path, err)
+		}
+		bodyHTTPS, _ := io.ReadAll(resHTTPS.Body)
+		resHTTPS.Body.Close()
+
+		if resHTTP.StatusCode != resHTTPS.StatusCode || string(bodyHTTP) != string(bodyHTTPS) {
+			t.Fatalf("%s %s mismatch:\nHTTP:  %d %s\nHTTPS: %d %s",
+				tc.method, tc.path, resHTTP.StatusCode, string(bodyHTTP), resHTTPS.StatusCode, string(bodyHTTPS))
+		}
+	}
+
+	// 2. allow_http=false -> HTTP listener is NOT opened, HTTPS still works
+	// Reserve a free port, close it, and pass it as HTTPAddr with AllowHTTP=false.
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unusedHTTPAddr := probeLn.Addr().String()
+	_ = probeLn.Close()
+
+	httpsOnly, err := StartServers(ServerConfig{
+		HTTPAddr:       unusedHTTPAddr,
+		HTTPSAddr:      "127.0.0.1:0",
+		AllowHTTP:      false,
+		GetCertificate: certStore.GetCertificate,
+		Handler:        handler,
+	})
+	if err != nil {
+		t.Fatalf("StartServers allow_http=false: %v", err)
+	}
+	defer httpsOnly.Shutdown(context.Background())
+
+	if httpsOnly.HTTPAddr != "" {
+		t.Fatalf("expected HTTPAddr to be empty when allow_http=false, got %q", httpsOnly.HTTPAddr)
+	}
+	if _, err := httpClient.Get("http://" + unusedHTTPAddr + "/health"); err == nil {
+		t.Fatalf("expected HTTP port %s to remain closed when allow_http=false", unusedHTTPAddr)
+	}
+	resp, err := httpsClient.Get("https://" + httpsOnly.HTTPSAddr + "/health")
+	if err != nil {
+		t.Fatalf("expected HTTPS /health to succeed when allow_http=false: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTPS /health status=%d, want 200", resp.StatusCode)
+	}
 }

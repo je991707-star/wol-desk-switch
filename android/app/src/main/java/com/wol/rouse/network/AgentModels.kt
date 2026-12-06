@@ -78,6 +78,10 @@ sealed interface HealthCheckResult {
         val reportedMac: String,
     ) : HealthCheckResult
 
+    data class CertMismatch(
+        val ip: String,
+    ) : HealthCheckResult
+
     data class Failure(
         val ip: String,
         val reason: String,
@@ -87,12 +91,14 @@ sealed interface HealthCheckResult {
 sealed interface ShutdownResult {
     data object Accepted : ShutdownResult
     data object Unauthorized : ShutdownResult
+    data object CertMismatch : ShutdownResult
     data class Failure(val reason: String) : ShutdownResult
 }
 
 sealed interface MetricsFetchResult {
     data class Success(val payload: AgentMetricsPayload) : MetricsFetchResult
     data object Unauthorized : MetricsFetchResult
+    data object CertMismatch : MetricsFetchResult
     data class Failure(val reason: String) : MetricsFetchResult
 }
 

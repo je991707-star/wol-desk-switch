@@ -126,6 +126,7 @@ func (c *windowsChecker) Run(_ context.Context) Report {
 		c.checkAdvProp(sel.target, IDEEE, advProps, advPropsErr),
 		c.checkNetProfile(sel),
 		c.checkFirewall(),
+		c.checkFirewallHTTPS(),
 		c.checkACPower(),
 		c.checkBIOS(),
 	}
@@ -688,6 +689,116 @@ func (c *windowsChecker) checkFirewall() CheckItem {
 		item.Fixable = true
 	}
 	return item
+}
+
+func (c *windowsChecker) checkFirewallHTTPS() CheckItem {
+	item := CheckItem{
+		ID:          IDFirewallHTTPS,
+		Title:       "HTTPS port 47801 防火牆規則",
+		Recommended: "已啟用",
+	}
+
+	httpsOK, err := querySingleFirewallRuleCOM(admin.FirewallHTTPSRuleName)
+	if err != nil {
+		c.logger.Warn("diagnostics: HTTPS firewall COM query failed, falling back to registry", "err", err)
+		httpsOK, err = querySingleFirewallRuleRegistry(admin.FirewallHTTPSRuleName)
+		if err != nil {
+			c.logger.Warn("diagnostics: HTTPS firewall registry query failed", "err", err)
+			item.Status = StatusUnknown
+			item.Current = "無法讀取"
+			item.Detail = "無法檢查 Windows 防火牆規則，請確認已允許 TCP 47801 輸入。"
+			return item
+		}
+	}
+
+	if httpsOK {
+		item.Status = StatusOK
+		item.Current = "已啟用"
+		item.Detail = fmt.Sprintf("已確認「%s」防火牆規則存在且已啟用。", admin.FirewallHTTPSRuleName)
+		item.Fixable = false
+	} else {
+		item.Status = StatusFail
+		item.Current = "缺少或未啟用"
+		item.Detail = fmt.Sprintf("缺少或未啟用「%s」，手機將無法透過加密 HTTPS（port 47801）連線至 Rouse Host，請按「修正」自動建立。", admin.FirewallHTTPSRuleName)
+		item.Fixable = true
+	}
+	return item
+}
+
+func querySingleFirewallRuleCOM(ruleName string) (bool, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	coErr := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED)
+	if coErr == nil {
+		defer ole.CoUninitialize()
+	}
+
+	unknown, err := oleutil.CreateObject("HNetCfg.FwPolicy2")
+	if err != nil {
+		return false, err
+	}
+	defer unknown.Release()
+
+	policy, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		return false, err
+	}
+	defer policy.Release()
+
+	rulesVar, err := oleutil.GetProperty(policy, "Rules")
+	if err != nil {
+		return false, err
+	}
+	rulesDisp := rulesVar.ToIDispatch()
+	if rulesDisp == nil {
+		return false, fmt.Errorf("Rules property is nil")
+	}
+	defer rulesDisp.Release()
+
+	ruleVar, rErr := oleutil.CallMethod(rulesDisp, "Item", ruleName)
+	if rErr != nil {
+		return false, nil
+	}
+	ruleDisp := ruleVar.ToIDispatch()
+	if ruleDisp == nil {
+		return false, nil
+	}
+	defer ruleDisp.Release()
+	enVar, eErr := oleutil.GetProperty(ruleDisp, "Enabled")
+	if eErr != nil {
+		return false, nil
+	}
+	if b, ok := enVar.Value().(bool); ok {
+		return b, nil
+	}
+	return enVar.Val != 0, nil
+}
+
+func querySingleFirewallRuleRegistry(ruleName string) (bool, error) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, fwRulesRegKeyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return false, err
+	}
+	defer k.Close()
+
+	names, err := k.ReadValueNames(-1)
+	if err != nil {
+		return false, err
+	}
+	for _, n := range names {
+		val, _, vErr := k.GetStringValue(n)
+		if vErr != nil {
+			continue
+		}
+		if !strings.Contains(val, "Active=TRUE") {
+			continue
+		}
+		if strings.Contains(val, "Name="+ruleName) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func queryFirewallRulesCOM() (httpOK, icmpOK bool, err error) {

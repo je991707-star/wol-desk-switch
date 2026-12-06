@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,6 +24,7 @@ import (
 	"rouse-host/internal/netinfo"
 	"rouse-host/internal/pairing"
 	"rouse-host/internal/power"
+	"rouse-host/internal/tlscert"
 	"rouse-host/internal/tray"
 	"rouse-host/internal/version"
 )
@@ -73,12 +73,18 @@ func main() {
 		logger.Info("migrated legacy appsettings.json to config.json", "path", cfgPath)
 	}
 
-	listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Port)
-	ln, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		handlePortInUse(cfg.Port, logger)
-		return
+	certPath := tlscert.DefaultCertPath()
+	keyPath := tlscert.DefaultKeyPath()
+	certBundle, certCreated, certErr := tlscert.LoadOrGenerate(certPath, keyPath, tlscert.CurrentUserSIDString())
+	if certErr != nil {
+		logger.Error("load or generate TLS certificate failed", "cert", certPath, "err", certErr)
+		tray.ShowWarning("Rouse Host 啟動失敗", fmt.Sprintf("無法載入或建立 HTTPS 憑證：%v", certErr))
+		os.Exit(1)
 	}
+	if certCreated {
+		logger.Info("generated self-signed HTTPS certificate", "fingerprint", tlscert.ShortFingerprint(certBundle.Fingerprint))
+	}
+	certStore := tlscert.NewCertStore(certBundle)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -120,22 +126,29 @@ func main() {
 		Logger:       logger,
 	})
 
-	apiServer := &http.Server{
-		Handler:           apiHandler,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
+	httpAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Port)
+	httpsAddr := fmt.Sprintf("0.0.0.0:%d", config.DefaultHTTPSPort)
 
-	go func() {
-		logger.Info("Rouse Host HTTP API listening", "addr", listenAddr)
-		if sErr := apiServer.Serve(ln); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
-			logger.Error("HTTP API server error", "err", sErr)
+	runningServers, err := api.StartServers(api.ServerConfig{
+		HTTPAddr:       httpAddr,
+		HTTPSAddr:      httpsAddr,
+		AllowHTTP:      cfg.IsHTTPAllowed(),
+		GetCertificate: certStore.GetCertificate,
+		Handler:        apiHandler,
+		OnServerError: func(proto string, sErr error) {
 			apiStateMu.Lock()
 			apiRunning = false
-			apiErrMsg = sErr.Error()
+			apiErrMsg = fmt.Sprintf("%s: %v", strings.ToUpper(proto), sErr)
 			apiStateMu.Unlock()
 			tray.SetErrorState(sErr.Error())
-		}
-	}()
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		cancel()
+		handlePortInUse(cfg.Port, config.DefaultHTTPSPort, err, logger)
+		return
+	}
 
 	var pairServer *pairing.Server
 	var shutdownOnce sync.Once
@@ -144,7 +157,7 @@ func main() {
 			logger.Info("shutting down servers")
 			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer shutCancel()
-			_ = apiServer.Shutdown(shutCtx)
+			_ = runningServers.Shutdown(shutCtx)
 			if pairServer != nil {
 				_ = pairServer.Shutdown(shutCtx)
 			}
@@ -157,9 +170,11 @@ func main() {
 	pairServer = pairing.NewServer(pairing.Options{
 		InfoProvider: func() pairing.Info {
 			return pairing.Info{
-				APIKey:   keyStore.Get(),
-				MAC:      resolveMAC(),
-				Hostname: hostname,
+				V:          2,
+				APIKey:     keyStore.Get(),
+				MAC:        resolveMAC(),
+				Hostname:   hostname,
+				CertSHA256: certStore.Fingerprint(),
 			}
 		},
 		StatusProvider: func() pairing.Status {
@@ -176,7 +191,7 @@ func main() {
 			}
 			return pairing.Status{
 				APIRunning:    running,
-				Port:          cfg.Port,
+				Port:          config.DefaultHTTPSPort,
 				Error:         errMsg,
 				LastPhoneSeen: seenPtr,
 				LastPhoneIP:   lastIP,
@@ -219,6 +234,35 @@ func main() {
 			}
 			return nil
 		},
+		OnRegenCert: func(_ context.Context) (string, error) {
+			userSID := tlscert.CurrentUserSIDString()
+			updated, regenErr := tlscert.Regenerate(certPath, keyPath, userSID)
+			if regenErr != nil {
+				if errors.Is(regenErr, os.ErrPermission) {
+					if uacErr := admin.LaunchElevatedRegenCert(userSID, logger); uacErr != nil {
+						return "", uacErr
+					}
+					if _, rErr := certStore.ReloadFromFiles(certPath, keyPath); rErr != nil {
+						return "", fmt.Errorf("reload regenerated cert: %w", rErr)
+					}
+					return certStore.Fingerprint(), nil
+				}
+				return "", regenErr
+			}
+			certStore.Set(updated)
+			logger.Info("HTTPS 憑證已重新產生", "time", time.Now().Format(time.RFC3339), "fingerprint", tlscert.ShortFingerprint(updated.Fingerprint))
+			return updated.Fingerprint, nil
+		},
+		OnReloadCert: func() error {
+			changed, rErr := certStore.ReloadFromFiles(certPath, keyPath)
+			if rErr != nil {
+				return rErr
+			}
+			if changed {
+				logger.Info("已即時套用重新產生的 HTTPS 憑證", "time", time.Now().Format(time.RFC3339), "fingerprint", tlscert.ShortFingerprint(certStore.Fingerprint()))
+			}
+			return nil
+		},
 		OnQuit: func() {
 			logger.Info("received loopback /quit request; shutting down")
 			shutdownAll()
@@ -250,7 +294,7 @@ func main() {
 	}()
 
 	tray.Run(tray.Options{
-		Port:         cfg.Port,
+		Port:         config.DefaultHTTPSPort,
 		PairURL:      pairing.PairURL,
 		RegenURL:     pairing.RegenURL,
 		DiagURL:      pairing.DiagURL,
@@ -278,8 +322,9 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 		return true, 0
 
 	case "--init-config":
+		keyReaderSID := parseFlagValue(args[1:], "--key-reader-sid")
 		logger.Info("running subcommand", "cmd", "--init-config", "version", version.Clean(version.Version))
-		if err := admin.RunInitConfig(logger); err != nil {
+		if err := admin.RunInitConfig(keyReaderSID, logger); err != nil {
 			logger.Error("subcommand --init-config failed", "err", err)
 			fmt.Fprintln(os.Stderr, err)
 			return true, 1
@@ -344,6 +389,25 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 		}
 		return true, 0
 
+	case "--regen-cert":
+		certPath := tlscert.DefaultCertPath()
+		keyPath := tlscert.DefaultKeyPath()
+		keyReaderSID := parseFlagValue(args[1:], "--key-reader-sid")
+		logger.Info("running subcommand", "cmd", "--regen-cert")
+		bundle, err := tlscert.Regenerate(certPath, keyPath, keyReaderSID)
+		if err != nil {
+			logger.Error("subcommand --regen-cert failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		logger.Info("HTTPS 憑證已重新產生", "time", time.Now().Format(time.RFC3339), "fingerprint", tlscert.ShortFingerprint(bundle.Fingerprint))
+		if admin.NotifyReloadCert(pairing.ReloadCertURL, logger) {
+			fmt.Println("HTTPS 憑證已重新產生（執行中的 Rouse Host 已即時套用）")
+		} else {
+			fmt.Println("HTTPS 憑證已重新產生（Rouse Host 目前未執行，將於下次啟動時套用）")
+		}
+		return true, 0
+
 	case "--fix":
 		if len(args) < 2 {
 			err := errors.New("用法：rouse-host.exe --fix <id|all>")
@@ -381,22 +445,45 @@ func hasFlag(args []string, target string) bool {
 	return false
 }
 
-func handlePortInUse(port int, logger *slog.Logger) {
-	if isRouseHostRunning(port) {
-		logger.Info("Rouse Host is already running; opening pairing page", "port", port)
+func parseFlagValue(args []string, flagName string) string {
+	for i := 0; i < len(args); i++ {
+		a := strings.TrimSpace(args[i])
+		if strings.EqualFold(a, flagName) && i+1 < len(args) {
+			return strings.TrimSpace(args[i+1])
+		}
+		prefix := flagName + "="
+		if len(a) > len(prefix) && strings.EqualFold(a[:len(prefix)], prefix) {
+			return strings.TrimSpace(a[len(prefix):])
+		}
+	}
+	return ""
+}
+
+func handlePortInUse(httpPort, httpsPort int, listenErr error, logger *slog.Logger) {
+	if isRouseHostRunning(httpPort) {
+		logger.Info("Rouse Host is already running; opening pairing page", "httpPort", httpPort, "httpsPort", httpsPort)
 		_ = tray.OpenURL(pairing.PairURL)
 		os.Exit(0)
 	}
 
-	msg := fmt.Sprintf("port %d 被其他程式占用", port)
+	msg := fmt.Sprintf("port %d 或 %d 被其他程式占用（%v）", httpsPort, httpPort, listenErr)
 	logger.Error(msg)
 	tray.ShowWarning("Rouse Host", msg)
 	os.Exit(1)
 }
 
-func isRouseHostRunning(port int) bool {
+func isRouseHostRunning(httpPort int) bool {
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+
+	// Check loopback pairing /status first (works even when allow_http=false)
+	if resp, err := client.Get("http://127.0.0.1:47802/status"); err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return true
+		}
+	}
+
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", httpPort))
 	if err != nil {
 		return false
 	}

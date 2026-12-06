@@ -2,7 +2,7 @@
   const DIAG_GROUPS = [
     { key: 'power', title: 'Windows 電源', ids: ['fast_startup', 'ac_power'] },
     { key: 'nic', title: '網路卡', ids: ['wake_enabled', 'magic_only', 'wol_magic', 'wol_shutdown', 'eee'] },
-    { key: 'network', title: '網路', ids: ['wired', 'mac_match', 'net_profile', 'firewall'] },
+    { key: 'network', title: '網路', ids: ['wired', 'mac_match', 'net_profile', 'firewall', 'firewall_https'] },
     { key: 'hardware', title: '硬體', ids: ['bios'] }
   ];
 
@@ -21,6 +21,11 @@
   const keyRegenConfirm = document.getElementById('key-regen-confirm');
   const btnRegenCancel = document.getElementById('btn-regen-cancel');
   const btnRegenOk = document.getElementById('btn-regen-ok');
+  const certFpDisplay = document.getElementById('cert-fp-display');
+  const btnRegenCert = document.getElementById('btn-regen-cert');
+  const certRegenConfirm = document.getElementById('cert-regen-confirm');
+  const btnCertRegenCancel = document.getElementById('btn-cert-regen-cancel');
+  const btnCertRegenOk = document.getElementById('btn-cert-regen-ok');
   const keyRegenFeedback = document.getElementById('key-regen-feedback');
 
   const phoneConnected = document.getElementById('phone-connected');
@@ -692,16 +697,31 @@
     btnRegenKey.disabled = busy;
     btnRegenOk.disabled = busy;
     btnRegenCancel.disabled = busy;
+    if (btnRegenCert) btnRegenCert.disabled = busy;
+    if (btnCertRegenOk) btnCertRegenOk.disabled = busy;
+    if (btnCertRegenCancel) btnCertRegenCancel.disabled = busy;
   }
 
   function openRegenConfirm() {
     if (regenBusy) return;
+    closeCertRegenConfirm();
     showRegenFeedback('', false, 0);
     keyRegenConfirm.classList.remove('hidden');
   }
 
   function closeRegenConfirm() {
     keyRegenConfirm.classList.add('hidden');
+  }
+
+  function openCertRegenConfirm() {
+    if (regenBusy) return;
+    closeRegenConfirm();
+    showRegenFeedback('', false, 0);
+    if (certRegenConfirm) certRegenConfirm.classList.remove('hidden');
+  }
+
+  function closeCertRegenConfirm() {
+    if (certRegenConfirm) certRegenConfirm.classList.add('hidden');
   }
 
   async function executeRegenKey() {
@@ -732,12 +752,56 @@
     }
   }
 
+  async function executeRegenCert() {
+    if (regenBusy) return;
+    setRegenBusy(true);
+    showRegenFeedback('正在重新產生憑證…', false, 0);
+    try {
+      const res = await fetch('/cert/regenerate', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (data.status === 'cancelled') {
+        closeCertRegenConfirm();
+        showRegenFeedback(data.message || '已取消', false, 5000);
+        return;
+      }
+      if (!res.ok || data.status !== 'ok' || !data.cert_sha256) {
+        showRegenFeedback(data.message || `重新產生憑證失敗（HTTP ${res.status}）`, true, 6000);
+        return;
+      }
+      if (certFpDisplay) {
+        certFpDisplay.dataset.fp = data.cert_sha256;
+        certFpDisplay.title = data.cert_sha256;
+        certFpDisplay.textContent = data.certShort || data.cert_sha256;
+      }
+      qrImg.src = `/qr.png?t=${Date.now()}`;
+      closeCertRegenConfirm();
+      showRegenFeedback(data.message || '已重新產生憑證，請用手機重新掃描 QR Code', false, 8000);
+    } catch (err) {
+      showRegenFeedback(`重新產生憑證失敗（${err.message || err}）`, true, 6000);
+    } finally {
+      setRegenBusy(false);
+    }
+  }
+
   btnRegenKey.addEventListener('click', openRegenConfirm);
   btnRegenCancel.addEventListener('click', () => {
     closeRegenConfirm();
     showRegenFeedback('', false, 0);
   });
   btnRegenOk.addEventListener('click', executeRegenKey);
+
+  if (btnRegenCert) {
+    btnRegenCert.addEventListener('click', openCertRegenConfirm);
+  }
+  if (btnCertRegenCancel) {
+    btnCertRegenCancel.addEventListener('click', () => {
+      closeCertRegenConfirm();
+      showRegenFeedback('', false, 0);
+    });
+  }
+  if (btnCertRegenOk) {
+    btnCertRegenOk.addEventListener('click', executeRegenCert);
+  }
 
   window.applyPairingStatus = applyPairingStatus;
   window.renderDiagnosticsReport = renderDiagnostics;

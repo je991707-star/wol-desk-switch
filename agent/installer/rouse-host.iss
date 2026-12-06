@@ -164,7 +164,7 @@ begin
       if DirExists(DataDir) then
       begin
         if MsgBox(
-          '是否同時刪除設定（包含 API Key）？刪除後手機需要重新配對。',
+          '是否同時刪除設定（包含 API Key 與 HTTPS 憑證）？刪除後手機需要重新配對。',
           mbConfirmation,
           MB_YESNO or MB_DEFBUTTON2
         ) = IDYES then

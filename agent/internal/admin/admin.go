@@ -14,12 +14,13 @@ import (
 )
 
 const (
-	FirewallHTTPRuleName = "Rouse Host (TCP 47800)"
-	FirewallICMPRuleName = "Rouse Host (ICMPv4 Echo)"
-	LegacyServiceName    = "WolAgent"
-	RunValueName         = "RouseHost"
-	LegacyRunValueName   = "WolAgent"
-	LegacyGuiRunName     = "WolAgentGui"
+	FirewallHTTPRuleName  = "Rouse Host (TCP 47800)"
+	FirewallHTTPSRuleName = "Rouse Host (TCP 47801)"
+	FirewallICMPRuleName  = "Rouse Host (ICMPv4 Echo)"
+	LegacyServiceName     = "WolAgent"
+	RunValueName          = "RouseHost"
+	LegacyRunValueName    = "WolAgent"
+	LegacyGuiRunName      = "WolAgentGui"
 )
 
 var (
@@ -52,8 +53,36 @@ type FirewallRuleSpec struct {
 	AddArgs    []string
 }
 
-// BuildFirewallRuleSpecs returns the deterministic netsh arguments for both
-// Private-profile-only inbound firewall rules.
+// BuildHTTPSFirewallRuleSpec returns the netsh spec for the Private-profile inbound TCP 47801 rule.
+func BuildHTTPSFirewallRuleSpec(httpsPort int, programPath string) FirewallRuleSpec {
+	if httpsPort <= 0 || httpsPort > 65535 {
+		httpsPort = config.DefaultHTTPSPort
+	}
+	httpsAdd := []string{
+		"advfirewall", "firewall", "add", "rule",
+		"name=" + FirewallHTTPSRuleName,
+		"dir=in",
+		"action=allow",
+		"protocol=TCP",
+		"localport=" + strconv.Itoa(httpsPort),
+		"profile=private",
+		"enable=yes",
+	}
+	if programPath != "" {
+		httpsAdd = append(httpsAdd, "program="+programPath)
+	}
+	return FirewallRuleSpec{
+		Name: FirewallHTTPSRuleName,
+		DeleteArgs: []string{
+			"advfirewall", "firewall", "delete", "rule",
+			"name=" + FirewallHTTPSRuleName,
+		},
+		AddArgs: httpsAdd,
+	}
+}
+
+// BuildFirewallRuleSpecs returns the deterministic netsh arguments for all
+// Private-profile-only inbound firewall rules (HTTP 47800, HTTPS 47801, ICMPv4 Echo).
 func BuildFirewallRuleSpecs(port int, programPath string) []FirewallRuleSpec {
 	if port <= 0 || port > 65535 {
 		port = config.DefaultPort
@@ -92,6 +121,7 @@ func BuildFirewallRuleSpecs(port int, programPath string) []FirewallRuleSpec {
 			},
 			AddArgs: httpAdd,
 		},
+		BuildHTTPSFirewallRuleSpec(config.DefaultHTTPSPort, programPath),
 		{
 			Name: FirewallICMPRuleName,
 			DeleteArgs: []string{
@@ -208,6 +238,32 @@ func NotifyReloadKey(reloadURL string, logger *slog.Logger) bool {
 	ok := resp.StatusCode == http.StatusOK
 	if logger != nil {
 		logger.Info("notified running Rouse Host to reload API key", "status", resp.StatusCode)
+	}
+	return ok
+}
+
+// NotifyReloadCert notifies a running Rouse Host instance via loopback POST /reload-cert
+// so the HTTPS server immediately adopts the newly persisted TLS certificate without restarting.
+func NotifyReloadCert(reloadURL string, logger *slog.Logger) bool {
+	if reloadURL == "" {
+		return false
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequest(http.MethodPost, reloadURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if logger != nil {
+			logger.Info("no running Rouse Host acknowledged reload-cert (offline or unreachable)", "err", err)
+		}
+		return false
+	}
+	defer resp.Body.Close()
+	ok := resp.StatusCode == http.StatusOK
+	if logger != nil {
+		logger.Info("notified running Rouse Host to reload TLS certificate", "status", resp.StatusCode)
 	}
 	return ok
 }

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     apiKey = parsed.apiKey,
                     mac = parsed.mac,
                     hostname = parsed.hostname,
+                    certSha256 = parsed.certSha256,
                 ),
             )
             runOnUiThread {
@@ -183,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 bootTimeoutSec = host.bootTimeoutSec,
                 status = machine.status.name,
                 apiKeyInvalid = machine.apiKeyInvalid,
+                certMismatch = machine.certMismatch,
+                hasCertPin = host.hasPinnedCert,
                 transitionElapsedSec = diag.transitionElapsedSec,
                 errorMessage = machine.errorMessage ?: diag.wolErrorMessage,
                 resolvedIp = state.activeTargetIpFor(host),
@@ -311,6 +314,7 @@ class MainActivity : ComponentActivity() {
                     fixedIp = parsed.fixedIp,
                     broadcastOverride = parsed.broadcastOverride,
                     apiKey = parsed.apiKey,
+                    certSha256 = parsed.certSha256,
                     bootTimeoutSec = parsed.bootTimeoutSec,
                 )
             }
@@ -327,6 +331,7 @@ class MainActivity : ComponentActivity() {
                     fixedIp = parsed.fixedIp,
                     broadcastOverride = parsed.broadcastOverride,
                     apiKey = parsed.apiKey,
+                    certSha256 = parsed.certSha256,
                     bootTimeoutSec = parsed.bootTimeoutSec,
                 )
             }
@@ -375,6 +380,8 @@ private data class JsHostItem(
     val bootTimeoutSec: Int,
     val status: String,
     val apiKeyInvalid: Boolean = false,
+    val certMismatch: Boolean = false,
+    val hasCertPin: Boolean = false,
     val transitionElapsedSec: Int,
     val errorMessage: String?,
     val resolvedIp: String?,
@@ -390,6 +397,7 @@ private data class JsHostForm(
     val fixedIp: String = "",
     val broadcastOverride: String = "",
     val apiKey: String = "",
+    val certSha256: String = "",
     val bootTimeoutSec: Int = 90,
 )
 
@@ -400,4 +408,5 @@ private data class JsQrResult(
     val apiKey: String,
     val mac: String?,
     val hostname: String?,
+    val certSha256: String? = null,
 )

@@ -16,6 +16,8 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.HttpsURLConnection
 
 data class WifiSubnetInfo(
     val deviceIp: String,
@@ -27,13 +29,14 @@ interface HostNetworkClient {
     fun detectWifiSubnet(): WifiSubnetInfo?
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
     suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
-    suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult
+    suspend fun checkAgentHealth(ip: String, expectedMac: String, certSha256: String? = null): HealthCheckResult
     suspend fun pingHost(ip: String, timeoutSec: Int = 1): PingResult
-    suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult
-    suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult
+    suspend fun fetchMetrics(ip: String, apiKey: String, certSha256: String? = null): MetricsFetchResult
+    suspend fun requestShutdown(ip: String, apiKey: String, certSha256: String? = null): ShutdownResult
 
     companion object {
-        const val AGENT_PORT = 47800
+        const val AGENT_PORT = HostEndpointResolver.HTTP_PORT
+        const val AGENT_HTTPS_PORT = HostEndpointResolver.HTTPS_PORT
         const val HEALTH_TIMEOUT_MS = 2_000
         const val METRICS_TIMEOUT_MS = 2_000
         const val SHUTDOWN_TIMEOUT_MS = 3_000
@@ -52,8 +55,45 @@ class AndroidHostNetworkClient(
         ignoreUnknownKeys = true
     }
 
+    // Per-fingerprint cached TLS config (SSLSocketFactory + HostnameVerifier) so Android's
+    // internal HTTP/1.1 connection pool recognizes the same Address and reuses keep-alive TLS sockets.
+    // Never installed as global HttpsURLConnection / SSLContext default.
+    private val tlsConfigsByFingerprint = ConcurrentHashMap<String, PinnedTlsConfig>()
+
     @Volatile
     private var lastSubnetScanAtMs: Long = 0L
+
+    private fun openHostConnection(
+        ip: String,
+        path: String,
+        certSha256: String?,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): HttpURLConnection {
+        val urlStr = HostEndpointResolver.buildUrl(ip, path, certSha256)
+        val conn = URL(urlStr).openConnection() as HttpURLConnection
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.useCaches = false
+        conn.setRequestProperty("Connection", "keep-alive")
+
+        if (!certSha256.isNullOrBlank()) {
+            val normFp = requireNotNull(CertFingerprint.normalize(certSha256)) {
+                "Invalid pinned cert_sha256"
+            }
+            val tlsCfg = tlsConfigsByFingerprint.computeIfAbsent(normFp) { fp ->
+                PinnedTlsConfig.create(fp)
+            }
+            val httpsConn = conn as HttpsURLConnection
+            httpsConn.sslSocketFactory = tlsCfg.socketFactory
+            httpsConn.hostnameVerifier = tlsCfg.hostnameVerifier
+        }
+        return conn
+    }
+
+    private fun drainErrorStream(conn: HttpURLConnection) {
+        runCatching { conn.errorStream?.use { it.readBytes() } }
+    }
 
     @Suppress("DEPRECATION")
     override fun detectWifiSubnet(): WifiSubnetInfo? {
@@ -111,19 +151,26 @@ class AndroidHostNetworkClient(
         readArpTableAndFind(mac)
     }
 
-    override suspend fun checkAgentHealth(ip: String, expectedMac: String): HealthCheckResult =
+    override suspend fun checkAgentHealth(
+        ip: String,
+        expectedMac: String,
+        certSha256: String?,
+    ): HealthCheckResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/health")
-                connection = (url.openConnection() as HttpURLConnection).apply {
+                connection = openHostConnection(
+                    ip = ip,
+                    path = "/health",
+                    certSha256 = certSha256,
+                    connectTimeoutMs = HostNetworkClient.HEALTH_TIMEOUT_MS,
+                    readTimeoutMs = HostNetworkClient.HEALTH_TIMEOUT_MS,
+                ).apply {
                     requestMethod = "GET"
-                    connectTimeout = HostNetworkClient.HEALTH_TIMEOUT_MS
-                    readTimeout = HostNetworkClient.HEALTH_TIMEOUT_MS
-                    useCaches = false
                 }
                 val code = connection.responseCode
                 if (code != HttpURLConnection.HTTP_OK) {
+                    drainErrorStream(connection)
                     return@withContext HealthCheckResult.Failure(ip = ip, reason = "HTTP $code")
                 }
 
@@ -146,12 +193,15 @@ class AndroidHostNetworkClient(
                     )
                 }
             } catch (e: Exception) {
-                HealthCheckResult.Failure(
-                    ip = ip,
-                    reason = e.message?.take(80) ?: e::class.java.simpleName,
-                )
-            } finally {
                 connection?.disconnect()
+                if (CertFingerprint.isCertPinMismatch(e)) {
+                    HealthCheckResult.CertMismatch(ip = ip)
+                } else {
+                    HealthCheckResult.Failure(
+                        ip = ip,
+                        reason = e.message?.take(80) ?: e::class.java.simpleName,
+                    )
+                }
             }
         }
 
@@ -184,16 +234,22 @@ class AndroidHostNetworkClient(
             }
         }
 
-    override suspend fun fetchMetrics(ip: String, apiKey: String): MetricsFetchResult =
+    override suspend fun fetchMetrics(
+        ip: String,
+        apiKey: String,
+        certSha256: String?,
+    ): MetricsFetchResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/metrics")
-                connection = (url.openConnection() as HttpURLConnection).apply {
+                connection = openHostConnection(
+                    ip = ip,
+                    path = "/metrics",
+                    certSha256 = certSha256,
+                    connectTimeoutMs = HostNetworkClient.METRICS_TIMEOUT_MS,
+                    readTimeoutMs = HostNetworkClient.METRICS_TIMEOUT_MS,
+                ).apply {
                     requestMethod = "GET"
-                    connectTimeout = HostNetworkClient.METRICS_TIMEOUT_MS
-                    readTimeout = HostNetworkClient.METRICS_TIMEOUT_MS
-                    useCaches = false
                     setRequestProperty("X-API-Key", apiKey)
                 }
                 when (val code = connection.responseCode) {
@@ -201,41 +257,68 @@ class AndroidHostNetworkClient(
                         val body = connection.inputStream.bufferedReader().use { it.readText() }
                         MetricsFetchResult.Success(AgentMetricsParser.parse(body))
                     }
-                    HttpURLConnection.HTTP_UNAUTHORIZED -> MetricsFetchResult.Unauthorized
-                    else -> MetricsFetchResult.Failure("HTTP $code")
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> {
+                        drainErrorStream(connection)
+                        MetricsFetchResult.Unauthorized
+                    }
+                    else -> {
+                        drainErrorStream(connection)
+                        MetricsFetchResult.Failure("HTTP $code")
+                    }
                 }
             } catch (e: Exception) {
-                MetricsFetchResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
-            } finally {
                 connection?.disconnect()
+                if (CertFingerprint.isCertPinMismatch(e)) {
+                    MetricsFetchResult.CertMismatch
+                } else {
+                    MetricsFetchResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
+                }
             }
         }
 
-    override suspend fun requestShutdown(ip: String, apiKey: String): ShutdownResult =
+    override suspend fun requestShutdown(
+        ip: String,
+        apiKey: String,
+        certSha256: String?,
+    ): ShutdownResult =
         withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                val url = URL("http://$ip:${HostNetworkClient.AGENT_PORT}/power/shutdown")
-                connection = (url.openConnection() as HttpURLConnection).apply {
+                connection = openHostConnection(
+                    ip = ip,
+                    path = "/power/shutdown",
+                    certSha256 = certSha256,
+                    connectTimeoutMs = HostNetworkClient.SHUTDOWN_TIMEOUT_MS,
+                    readTimeoutMs = HostNetworkClient.SHUTDOWN_TIMEOUT_MS,
+                ).apply {
                     requestMethod = "POST"
-                    connectTimeout = HostNetworkClient.SHUTDOWN_TIMEOUT_MS
-                    readTimeout = HostNetworkClient.SHUTDOWN_TIMEOUT_MS
                     doOutput = true
-                    useCaches = false
                     setRequestProperty("X-API-Key", apiKey)
                     setFixedLengthStreamingMode(0)
                 }
                 connection.outputStream.use { /* empty POST body */ }
 
                 when (val code = connection.responseCode) {
-                    in 200..299 -> ShutdownResult.Accepted
-                    HttpURLConnection.HTTP_UNAUTHORIZED -> ShutdownResult.Unauthorized
-                    else -> ShutdownResult.Failure("HTTP $code")
+                    in 200..299 -> {
+                        runCatching { connection.inputStream.use { it.readBytes() } }
+                        ShutdownResult.Accepted
+                    }
+                    HttpURLConnection.HTTP_UNAUTHORIZED -> {
+                        drainErrorStream(connection)
+                        ShutdownResult.Unauthorized
+                    }
+                    else -> {
+                        drainErrorStream(connection)
+                        ShutdownResult.Failure("HTTP $code")
+                    }
                 }
             } catch (e: Exception) {
-                ShutdownResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
-            } finally {
                 connection?.disconnect()
+                if (CertFingerprint.isCertPinMismatch(e)) {
+                    ShutdownResult.CertMismatch
+                } else {
+                    ShutdownResult.Failure(e.message?.take(80) ?: e::class.java.simpleName)
+                }
             }
         }
 

@@ -128,4 +128,45 @@ class SettingsMigrationTest {
         assertEquals("new-key-2222", updated.host.apiKey)
         assertEquals("192.168.1.105", updated.host.cachedIp)
     }
+
+    @Test
+    fun upsertByMacUpdatesCertSha256AndNeverSilentlyClearsExistingPin() {
+        val oldFp = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val newFp = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        val existing = listOf(
+            Host(
+                id = "11111111-1111-4111-8111-111111111111",
+                name = "主力機",
+                mac = "02:00:00:00:00:01",
+                apiKey = "old-key",
+                certSha256 = oldFp,
+            ),
+        )
+
+        // Rescan with v2 QR updates certSha256
+        val v2Update = SettingsMigration.upsertByMac(
+            existing,
+            Host(
+                name = "主力機",
+                mac = "02:00:00:00:00:01",
+                apiKey = "new-key",
+                certSha256 = newFp.uppercase(),
+            ),
+        ) as AddOrUpdateHostResult.UpdatedExisting
+        assertEquals(newFp, v2Update.host.certSha256)
+        assertTrue(v2Update.host.hasPinnedCert)
+
+        // Rescan with legacy v1 QR (blank certSha256) MUST NOT silently clear existing pin
+        val legacyRescan = SettingsMigration.upsertByMac(
+            v2Update.allHosts,
+            Host(
+                name = "主力機",
+                mac = "02:00:00:00:00:01",
+                apiKey = "newer-key",
+                certSha256 = "",
+            ),
+        ) as AddOrUpdateHostResult.UpdatedExisting
+        assertEquals(newFp, legacyRescan.host.certSha256)
+        assertEquals("newer-key", legacyRescan.host.apiKey)
+    }
 }

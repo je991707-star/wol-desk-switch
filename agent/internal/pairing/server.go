@@ -21,16 +21,18 @@ import (
 
 	"rouse-host/internal/admin"
 	"rouse-host/internal/diagnostics"
+	"rouse-host/internal/tlscert"
 	"rouse-host/internal/version"
 )
 
 const (
-	ListenAddr   = "127.0.0.1:47802"
-	PairURL      = "http://127.0.0.1:47802/pair"
-	RegenURL     = "http://127.0.0.1:47802/pair?regen=1"
-	DiagURL      = "http://127.0.0.1:47802/pair#diagnostics"
-	QuitURL      = "http://127.0.0.1:47802/quit"
-	ReloadKeyURL = "http://127.0.0.1:47802/reload-key"
+	ListenAddr    = "127.0.0.1:47802"
+	PairURL       = "http://127.0.0.1:47802/pair"
+	RegenURL      = "http://127.0.0.1:47802/pair?regen=1"
+	DiagURL       = "http://127.0.0.1:47802/pair#diagnostics"
+	QuitURL       = "http://127.0.0.1:47802/quit"
+	ReloadKeyURL  = "http://127.0.0.1:47802/reload-key"
+	ReloadCertURL = "http://127.0.0.1:47802/reload-cert"
 )
 
 //go:embed assets/pair.html assets/pair.css assets/pair.js
@@ -43,9 +45,11 @@ var (
 )
 
 type Info struct {
-	APIKey   string `json:"apiKey"`
-	MAC      string `json:"mac"`
-	Hostname string `json:"hostname"`
+	V          int    `json:"v"`
+	APIKey     string `json:"apiKey"`
+	MAC        string `json:"mac"`
+	Hostname   string `json:"hostname"`
+	CertSHA256 string `json:"cert_sha256,omitempty"`
 }
 
 type Status struct {
@@ -62,6 +66,8 @@ type FixFunc func(ctx context.Context, id string) error
 
 type RegenKeyFunc func(ctx context.Context) (string, error)
 type ReloadKeyFunc func() error
+type RegenCertFunc func(ctx context.Context) (string, error)
+type ReloadCertFunc func() error
 
 type Options struct {
 	InfoProvider   InfoProvider
@@ -71,12 +77,15 @@ type Options struct {
 	OnDiagUpdated  func(report diagnostics.Report)
 	OnRegenKey     RegenKeyFunc
 	OnReloadKey    ReloadKeyFunc
+	OnRegenCert    RegenCertFunc
+	OnReloadCert   ReloadCertFunc
 	OnQuit         func()
 	Logger         *slog.Logger
 }
 
 type pageData struct {
 	Info
+	CertShort  string
 	APIRunning bool
 	Port       int
 	Error      string
@@ -97,6 +106,13 @@ type regenKeyResponse struct {
 	Status  string `json:"status"`
 	APIKey  string `json:"apiKey,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+type regenCertResponse struct {
+	Status     string `json:"status"`
+	CertSHA256 string `json:"cert_sha256,omitempty"`
+	CertShort  string `json:"certShort,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 type Server struct {
@@ -184,6 +200,7 @@ func NewHandler(opts Options) http.Handler {
 
 	var fixMu sync.Mutex
 	var regenMu sync.Mutex
+	var certMu sync.Mutex
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +214,7 @@ func NewHandler(opts Options) http.Handler {
 		}
 		data := pageData{
 			Info:       info,
+			CertShort:  tlscert.ShortFingerprint(info.CertSHA256),
 			APIRunning: st.APIRunning,
 			Port:       st.Port,
 			Error:      st.Error,
@@ -385,6 +403,73 @@ func NewHandler(opts Options) http.Handler {
 			"status": "ok",
 		})
 	})
+	mux.HandleFunc("POST /cert/regenerate", func(w http.ResponseWriter, r *http.Request) {
+		if !isValidLocalRequest(r, true) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if opts.OnRegenCert == nil {
+			writeJSON(w, http.StatusNotImplemented, regenCertResponse{
+				Status:  "error",
+				Message: "尚未啟用重新產生憑證功能",
+			})
+			return
+		}
+		if !certMu.TryLock() {
+			writeJSON(w, http.StatusConflict, regenCertResponse{
+				Status:  "busy",
+				Message: "正在重新產生憑證，請稍候",
+			})
+			return
+		}
+		defer certMu.Unlock()
+
+		newFP, err := opts.OnRegenCert(r.Context())
+		if errors.Is(err, admin.ErrCancelled) {
+			writeJSON(w, http.StatusOK, regenCertResponse{
+				Status:  "cancelled",
+				Message: "已取消",
+			})
+			return
+		}
+		if err != nil {
+			logger.Warn("regenerate TLS cert failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, regenCertResponse{
+				Status:  "error",
+				Message: err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, regenCertResponse{
+			Status:     "ok",
+			CertSHA256: newFP,
+			CertShort:  tlscert.ShortFingerprint(newFP),
+			Message:    "已重新產生憑證，請用手機重新掃描 QR Code",
+		})
+	})
+	mux.HandleFunc("POST /reload-cert", func(w http.ResponseWriter, r *http.Request) {
+		if !isValidLocalRequest(r, false) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if opts.OnReloadCert == nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{
+				"status": "error",
+			})
+			return
+		}
+		if err := opts.OnReloadCert(); err != nil {
+			logger.Warn("reload TLS cert failed", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{
+				"status":  "error",
+				"message": err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status": "ok",
+		})
+	})
 	mux.HandleFunc("POST /quit", func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackRemote(r.RemoteAddr) {
 			http.Error(w, "forbidden", http.StatusForbidden)
@@ -402,6 +487,9 @@ func NewHandler(opts Options) http.Handler {
 	})
 	mux.HandleFunc("GET /qr.png", func(w http.ResponseWriter, r *http.Request) {
 		info := infoProvider()
+		if info.V == 0 && info.CertSHA256 != "" {
+			info.V = 2
+		}
 		payload, err := json.Marshal(info)
 		if err != nil {
 			http.Error(w, "encode error", http.StatusInternalServerError)

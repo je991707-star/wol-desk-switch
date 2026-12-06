@@ -72,14 +72,15 @@ var AdvancedPropertyRules = map[string]PropertyRule{
 }
 
 var fixableIDs = map[string]bool{
-	IDFastStartup: true,
-	IDWakeEnabled: true,
-	IDMagicOnly:   true,
-	IDWolMagic:    true,
-	IDWolShutdown: true,
-	IDEEE:         true,
-	IDNetProfile:  true,
-	IDFirewall:    true,
+	IDFastStartup:   true,
+	IDWakeEnabled:   true,
+	IDMagicOnly:     true,
+	IDWolMagic:      true,
+	IDWolShutdown:   true,
+	IDEEE:           true,
+	IDNetProfile:    true,
+	IDFirewall:      true,
+	IDFirewallHTTPS: true,
 }
 
 var disruptiveFixIDs = map[string]bool{

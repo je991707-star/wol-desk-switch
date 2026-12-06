@@ -45,4 +45,32 @@ class PairingQrParserTest {
         assertNull(PairingQrParser.parse("""{"mac":"02:00:00:00:00:01"}"""))
         assertNull(PairingQrParser.parse("{not valid json"))
     }
+
+    @Test
+    fun parsesV2JsonWithValidCertSha256() {
+        val fp = "A1B2C3D4E5F60718293A4B5C6D7E8F90112233445566778899AABBCCDDEEFF00"
+        val qr = """{"v":2,"apiKey":"abc123def456","mac":"02:00:00:00:00:01","hostname":"WORKSTATION","cert_sha256":"$fp"}"""
+        val parsed = PairingQrParser.parse(qr)
+        assertEquals(
+            PairingQrData(
+                version = 2,
+                apiKey = "abc123def456",
+                mac = "02:00:00:00:00:01",
+                hostname = "WORKSTATION",
+                certSha256 = fp.lowercase(),
+            ),
+            parsed,
+        )
+    }
+
+    @Test
+    fun rejectsV2JsonWithoutOrWithInvalidCertSha256() {
+        // v2 missing cert_sha256 must NOT silently downgrade to HTTP
+        val missingCert = """{"v":2,"apiKey":"abc123","mac":"02:00:00:00:00:01","hostname":"PC"}"""
+        assertNull(PairingQrParser.parse(missingCert))
+
+        // Invalid length / non-hex cert_sha256 rejected
+        val invalidCert = """{"v":2,"apiKey":"abc123","mac":"02:00:00:00:00:01","cert_sha256":"not-a-valid-sha256"}"""
+        assertNull(PairingQrParser.parse(invalidCert))
+    }
 }

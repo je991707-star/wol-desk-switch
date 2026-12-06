@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.wol.rouse.network.CertFingerprint
 import com.wol.rouse.wol.MacAddress
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -26,11 +27,18 @@ data class Host(
     val bootTimeoutSec: Int = DEFAULT_BOOT_TIMEOUT_SEC,
     val cachedIp: String? = null,
     val apiKey: String = "",
+    val certSha256: String = "",
     // Kept only to migrate legacy stored JSON seamlessly on first read
     val token: String = "",
 ) {
     val effectiveApiKey: String
         get() = apiKey.ifBlank { token }
+
+    val normalizedCertSha256: String
+        get() = CertFingerprint.normalize(certSha256).orEmpty()
+
+    val hasPinnedCert: Boolean
+        get() = normalizedCertSha256.isNotEmpty()
 
     companion object {
         const val DEFAULT_BOOT_TIMEOUT_SEC = 90
@@ -128,6 +136,7 @@ object SettingsMigration {
         }
         return if (existingIdx >= 0) {
             val existing = mutable[existingIdx]
+            val incomingCert = CertFingerprint.normalize(newHost.certSha256).orEmpty()
             val updated = existing.copy(
                 name = newHost.name.trim().ifEmpty { existing.name },
                 mac = normalizedMac,
@@ -135,6 +144,9 @@ object SettingsMigration {
                 broadcastOverride = newHost.broadcastOverride.trim(),
                 bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
                 apiKey = newHost.effectiveApiKey.trim().ifEmpty { existing.effectiveApiKey },
+                // Once a host has a pinned cert, never silently clear it via a legacy QR;
+                // only replace when a valid new cert_sha256 is provided.
+                certSha256 = incomingCert.ifEmpty { existing.normalizedCertSha256 },
                 token = "",
             )
             mutable[existingIdx] = updated
@@ -154,6 +166,7 @@ object SettingsMigration {
                 broadcastOverride = newHost.broadcastOverride.trim(),
                 bootTimeoutSec = newHost.bootTimeoutSec.coerceIn(10, 600),
                 apiKey = newHost.effectiveApiKey.trim(),
+                certSha256 = CertFingerprint.normalize(newHost.certSha256).orEmpty(),
                 token = "",
                 cachedIp = null,
             )
@@ -215,6 +228,7 @@ class SettingsRepository(
             if (idx >= 0) {
                 val existing = current[idx]
                 val macChanged = MacAddress.normalizeOrNull(existing.mac) != normalizedMac
+                val incomingCert = CertFingerprint.normalize(updatedHost.certSha256).orEmpty()
                 val cleaned = existing.copy(
                     name = updatedHost.name.trim().ifEmpty { existing.name },
                     mac = normalizedMac,
@@ -222,6 +236,7 @@ class SettingsRepository(
                     broadcastOverride = updatedHost.broadcastOverride.trim(),
                     bootTimeoutSec = updatedHost.bootTimeoutSec.coerceIn(10, 600),
                     apiKey = updatedHost.effectiveApiKey.trim(),
+                    certSha256 = incomingCert.ifEmpty { existing.normalizedCertSha256 },
                     token = "",
                     cachedIp = if (macChanged) null else existing.cachedIp,
                 )

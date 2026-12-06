@@ -374,6 +374,70 @@ func TestRegenerateAndReloadKeyEndpoints(t *testing.T) {
 	}
 }
 
+func TestRegenerateAndReloadCertEndpoints(t *testing.T) {
+	currentFP := strings.Repeat("a", 64)
+	reloaded := false
+
+	h := NewHandler(Options{
+		InfoProvider: func() Info {
+			return Info{V: 2, APIKey: "k", MAC: "02:00:00:00:00:01", Hostname: "PC", CertSHA256: currentFP}
+		},
+		OnRegenCert: func(_ context.Context) (string, error) {
+			currentFP = strings.Repeat("b", 64)
+			return currentFP, nil
+		},
+		OnReloadCert: func() error {
+			reloaded = true
+			return nil
+		},
+	})
+
+	// 1. Cross-site Origin on /cert/regenerate -> 403
+	reqCSRF := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/cert/regenerate", nil)
+	reqCSRF.RemoteAddr = "127.0.0.1:50000"
+	reqCSRF.Header.Set("Origin", "https://evil.example")
+	recCSRF := httptest.NewRecorder()
+	h.ServeHTTP(recCSRF, reqCSRF)
+	if recCSRF.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST /cert/regenerate code=%d, want 403", recCSRF.Code)
+	}
+
+	// 2. Same-origin POST /cert/regenerate -> 200 with new cert_sha256
+	reqOK := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/cert/regenerate", nil)
+	reqOK.RemoteAddr = "127.0.0.1:50000"
+	reqOK.Header.Set("Origin", "http://127.0.0.1:47802")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("valid POST /cert/regenerate code=%d, want 200 body=%s", recOK.Code, recOK.Body.String())
+	}
+	var resp regenCertResponse
+	if err := json.Unmarshal(recOK.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode regen cert response: %v", err)
+	}
+	if resp.Status != "ok" || resp.CertSHA256 != strings.Repeat("b", 64) || resp.CertShort == "" {
+		t.Fatalf("unexpected regen cert response: %+v", resp)
+	}
+
+	// 3. Non-loopback POST /reload-cert -> 403
+	reqExt := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/reload-cert", nil)
+	reqExt.RemoteAddr = "192.168.1.50:50000"
+	recExt := httptest.NewRecorder()
+	h.ServeHTTP(recExt, reqExt)
+	if recExt.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback POST /reload-cert code=%d, want 403", recExt.Code)
+	}
+
+	// 4. Loopback POST /reload-cert -> 200
+	reqLocal := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:47802/reload-cert", nil)
+	reqLocal.RemoteAddr = "127.0.0.1:50001"
+	recLocal := httptest.NewRecorder()
+	h.ServeHTTP(recLocal, reqLocal)
+	if recLocal.Code != http.StatusOK || !reloaded {
+		t.Fatalf("loopback POST /reload-cert failed: code=%d reloaded=%v", recLocal.Code, reloaded)
+	}
+}
+
 // TestPairingPreviewServer is skipped during normal `go test ./...` runs.
 // Set WOL_PAIR_PREVIEW_ADDR (e.g. 127.0.0.1:47899) to serve mock states for screenshot comparison.
 func TestPairingPreviewServer(t *testing.T) {

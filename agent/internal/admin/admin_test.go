@@ -137,8 +137,8 @@ func TestRemoveLegacyGoConfigDirOnlyWhenNewConfigExists(t *testing.T) {
 
 func TestBuildFirewallRuleSpecs(t *testing.T) {
 	specs := BuildFirewallRuleSpecs(47800, `C:\Program Files\Rouse\rouse-host.exe`)
-	if len(specs) != 2 {
-		t.Fatalf("expected 2 firewall rules, got %d", len(specs))
+	if len(specs) != 3 {
+		t.Fatalf("expected 3 firewall rules, got %d", len(specs))
 	}
 
 	httpSpec := specs[0]
@@ -160,9 +160,28 @@ func TestBuildFirewallRuleSpecs(t *testing.T) {
 		}
 	}
 
-	icmpSpec := specs[1]
+	httpsSpec := specs[1]
+	if httpsSpec.Name != FirewallHTTPSRuleName {
+		t.Errorf("rule 1 name=%q, want %q", httpsSpec.Name, FirewallHTTPSRuleName)
+	}
+	httpsAddJoined := strings.Join(httpsSpec.AddArgs, " ")
+	for _, want := range []string{
+		"name=" + FirewallHTTPSRuleName,
+		"dir=in",
+		"action=allow",
+		"protocol=TCP",
+		"localport=47801",
+		"profile=private",
+		`program=C:\Program Files\Rouse\rouse-host.exe`,
+	} {
+		if !strings.Contains(httpsAddJoined, want) {
+			t.Errorf("HTTPS rule args missing %q: %s", want, httpsAddJoined)
+		}
+	}
+
+	icmpSpec := specs[2]
 	if icmpSpec.Name != FirewallICMPRuleName {
-		t.Errorf("rule 1 name=%q, want %q", icmpSpec.Name, FirewallICMPRuleName)
+		t.Errorf("rule 2 name=%q, want %q", icmpSpec.Name, FirewallICMPRuleName)
 	}
 	icmpAddJoined := strings.Join(icmpSpec.AddArgs, " ")
 	for _, want := range []string{

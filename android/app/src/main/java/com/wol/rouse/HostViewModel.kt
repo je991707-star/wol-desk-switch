@@ -103,10 +103,17 @@ class HostViewModel(
     private val _metricsState = MutableStateFlow<Map<String, MetricsUiPayload>>(emptyMap())
     val metricsState: StateFlow<Map<String, MetricsUiPayload>> = _metricsState.asStateFlow()
 
+    private data class HostConfigSignature(
+        val mac: String?,
+        val fixedIp: String,
+        val apiKey: String,
+        val certSha256: String,
+    )
+
     private val healthPollingJobs = mutableMapOf<String, Job>()
     private val metricsPollingJobs = mutableMapOf<String, Pair<Long, Job>>() // hostId -> (intervalMs, Job)
     private var tickerJob: Job? = null
-    private val lastConfigSignatures = mutableMapOf<String, Triple<String?, String, String>>()
+    private val lastConfigSignatures = mutableMapOf<String, HostConfigSignature>()
     private var isInForeground: Boolean = false
     private var metricsSeq: Long = 0L
     private var toastSeq: Long = 0L
@@ -139,15 +146,26 @@ class HostViewModel(
                 val hostIds = hosts.map { it.id }
                 val changedIds = mutableSetOf<String>()
                 val keyChangedIds = mutableSetOf<String>()
+                val certChangedIds = mutableSetOf<String>()
 
                 for (host in hosts) {
-                    val sig = Triple(MacAddress.normalizeOrNull(host.mac), host.fixedIp.trim(), host.effectiveApiKey)
+                    val sig = HostConfigSignature(
+                        mac = MacAddress.normalizeOrNull(host.mac),
+                        fixedIp = host.fixedIp.trim(),
+                        apiKey = host.effectiveApiKey,
+                        certSha256 = host.normalizedCertSha256,
+                    )
                     val prev = lastConfigSignatures[host.id]
                     if (prev != null) {
-                        if (prev.first != sig.first || prev.second != sig.second) {
+                        if (prev.mac != sig.mac || prev.fixedIp != sig.fixedIp) {
                             changedIds.add(host.id)
-                        } else if (prev.third != sig.third) {
-                            keyChangedIds.add(host.id)
+                        } else {
+                            if (prev.apiKey != sig.apiKey) {
+                                keyChangedIds.add(host.id)
+                            }
+                            if (prev.certSha256 != sig.certSha256) {
+                                certChangedIds.add(host.id)
+                            }
                         }
                     }
                     lastConfigSignatures[host.id] = sig
@@ -161,6 +179,9 @@ class HostViewModel(
                     }
                     for (id in keyChangedIds) {
                         nextMachines = MultiHostStateReducer.reduce(nextMachines, id, HostEvent.AuthRecovered)
+                    }
+                    for (id in certChangedIds) {
+                        nextMachines = MultiHostStateReducer.reduce(nextMachines, id, HostEvent.CertRecovered)
                     }
 
                     val nextDiag = LinkedHashMap<String, HostDiagnostics>(hosts.size)
@@ -197,11 +218,12 @@ class HostViewModel(
                     )
                 }
 
-                // Prune stale metrics entries for deleted hosts and reset unauthorized entries on key update
+                // Prune stale metrics entries for deleted hosts and reset blocked entries on key/cert update
                 _metricsState.update { map ->
                     val filtered = map.filterKeys { it in hostIds }.toMutableMap()
-                    for (id in keyChangedIds) {
-                        if (filtered[id]?.state == "unauthorized") {
+                    for (id in (keyChangedIds + certChangedIds)) {
+                        val st = filtered[id]?.state
+                        if (st == "unauthorized" || st == "cert_mismatch") {
                             filtered[id] = MetricsUiPayload(state = "idle", seq = ++metricsSeq)
                         }
                     }
@@ -209,7 +231,7 @@ class HostViewModel(
                 }
 
                 if (isInForeground) {
-                    syncHealthPolling(immediate = changedIds.isNotEmpty())
+                    syncHealthPolling(immediate = changedIds.isNotEmpty() || certChangedIds.isNotEmpty())
                     syncMetricsPolling()
                 }
             }
@@ -286,6 +308,7 @@ class HostViewModel(
         fixedIp: String,
         broadcastOverride: String,
         apiKey: String,
+        certSha256: String = "",
         bootTimeoutSec: Int,
     ) {
         if (!MacAddress.isValid(mac)) return
@@ -295,14 +318,17 @@ class HostViewModel(
             fixedIp = fixedIp.trim(),
             broadcastOverride = broadcastOverride.trim(),
             apiKey = apiKey.trim(),
+            certSha256 = certSha256.trim(),
             bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
         )
         viewModelScope.launch {
             when (val res = settingsRepository.addOrUpdateByMac(draft)) {
                 is AddOrUpdateHostResult.UpdatedExisting -> {
                     _uiState.update { current ->
+                        var nextMachines = MultiHostStateReducer.reduce(current.machines, res.host.id, HostEvent.AuthRecovered)
+                        nextMachines = MultiHostStateReducer.reduce(nextMachines, res.host.id, HostEvent.CertRecovered)
                         current.copy(
-                            machines = MultiHostStateReducer.reduce(current.machines, res.host.id, HostEvent.AuthRecovered),
+                            machines = nextMachines,
                             selectedHostId = res.host.id,
                             screen = AppScreen.DETAIL,
                             toastMessage = "已更新：${res.host.name}",
@@ -310,7 +336,8 @@ class HostViewModel(
                         )
                     }
                     _metricsState.update { map ->
-                        if (map[res.host.id]?.state == "unauthorized") {
+                        val st = map[res.host.id]?.state
+                        if (st == "unauthorized" || st == "cert_mismatch") {
                             map + (res.host.id to MetricsUiPayload(state = "idle", seq = ++metricsSeq))
                         } else {
                             map
@@ -340,6 +367,7 @@ class HostViewModel(
         fixedIp: String,
         broadcastOverride: String,
         apiKey: String,
+        certSha256: String = "",
         bootTimeoutSec: Int,
     ) {
         val currentHost = _uiState.value.hostById(hostId) ?: return
@@ -350,23 +378,28 @@ class HostViewModel(
             fixedIp = fixedIp.trim(),
             broadcastOverride = broadcastOverride.trim(),
             apiKey = apiKey.trim(),
+            certSha256 = certSha256.trim().ifEmpty { currentHost.normalizedCertSha256 },
             token = "",
             bootTimeoutSec = bootTimeoutSec.coerceIn(10, 600),
         )
         viewModelScope.launch {
             settingsRepository.updateHost(updated)
             _uiState.update { current ->
+                val wasBlocked = current.machineFor(hostId).authBlocked
+                var nextMachines = MultiHostStateReducer.reduce(current.machines, hostId, HostEvent.AuthRecovered)
+                nextMachines = MultiHostStateReducer.reduce(nextMachines, hostId, HostEvent.CertRecovered)
                 current.copy(
-                    machines = MultiHostStateReducer.reduce(current.machines, hostId, HostEvent.AuthRecovered),
+                    machines = nextMachines,
                     screen = AppScreen.DETAIL,
                     selectedHostId = hostId,
                     diagnostics = current.diagnostics + (hostId to current.diagnosticsFor(hostId).copy(wolErrorMessage = null)),
-                    toastMessage = if (current.machineFor(hostId).apiKeyInvalid) "已更新：${updated.name}" else current.toastMessage,
-                    toastSeq = if (current.machineFor(hostId).apiKeyInvalid) ++toastSeq else current.toastSeq,
+                    toastMessage = if (wasBlocked) "已更新：${updated.name}" else current.toastMessage,
+                    toastSeq = if (wasBlocked) ++toastSeq else current.toastSeq,
                 )
             }
             _metricsState.update { map ->
-                if (map[hostId]?.state == "unauthorized") {
+                val st = map[hostId]?.state
+                if (st == "unauthorized" || st == "cert_mismatch") {
                     map + (hostId to MetricsUiPayload(state = "idle", seq = ++metricsSeq))
                 } else {
                     map
@@ -467,7 +500,7 @@ class HostViewModel(
         val snapshot = _uiState.value
         val host = snapshot.hostById(hostId) ?: return
         val machine = snapshot.machineFor(hostId)
-        if (machine.status != HostStatus.ONLINE || machine.apiKeyInvalid) return
+        if (machine.status != HostStatus.ONLINE || machine.authBlocked) return
 
         val targetIp = snapshot.activeTargetIpFor(host).orEmpty()
         if (!NetworkMath.isValidIpv4(targetIp)) {
@@ -483,8 +516,9 @@ class HostViewModel(
             return
         }
 
+        val pinnedCert = host.normalizedCertSha256.ifEmpty { null }
         viewModelScope.launch {
-            when (val result = networkClient.requestShutdown(targetIp, host.effectiveApiKey)) {
+            when (val result = networkClient.requestShutdown(targetIp, host.effectiveApiKey, pinnedCert)) {
                 ShutdownResult.Accepted -> {
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
@@ -521,6 +555,29 @@ class HostViewModel(
                             hostId to MetricsUiPayload(
                                 state = "unauthorized",
                                 message = HostStateMachine.API_KEY_INVALID_MESSAGE,
+                                data = null,
+                                seq = ++metricsSeq,
+                            )
+                            )
+                    }
+                    syncMetricsPolling()
+                }
+
+                ShutdownResult.CertMismatch -> {
+                    _uiState.update { current ->
+                        current.copy(
+                            machines = MultiHostStateReducer.reduce(
+                                current.machines,
+                                hostId,
+                                HostEvent.CertMismatch,
+                            ),
+                        )
+                    }
+                    _metricsState.update {
+                        it + (
+                            hostId to MetricsUiPayload(
+                                state = "cert_mismatch",
+                                message = HostStateMachine.CERT_MISMATCH_MESSAGE,
                                 data = null,
                                 seq = ++metricsSeq,
                             )
@@ -650,6 +707,7 @@ class HostViewModel(
                     _uiState.update { current ->
                         val curHost = current.hostById(hostId) ?: return@update current
                         val event = when {
+                            outcome.certMismatch -> HostEvent.CertMismatch
                             outcome.onlineIp != null -> HostEvent.HealthSucceeded(
                                 ip = outcome.onlineIp,
                                 nowMs = now,
@@ -686,6 +744,18 @@ class HostViewModel(
                             diagnostics = current.diagnostics + (hostId to nextDiag),
                         )
                     }
+                    if (outcome.certMismatch) {
+                        _metricsState.update {
+                            it + (
+                                hostId to MetricsUiPayload(
+                                    state = "cert_mismatch",
+                                    message = HostStateMachine.CERT_MISMATCH_MESSAGE,
+                                    data = null,
+                                    seq = ++metricsSeq,
+                                )
+                                )
+                        }
+                    }
                     syncMetricsPolling()
                 }
                 delay(HostStateMachine.POLL_INTERVAL_MS)
@@ -696,8 +766,8 @@ class HostViewModel(
     /**
      * Metrics polling policy:
      * - Background: stop all.
-     * - DETAIL screen: poll ONLY selected ONLINE host every 2 seconds.
-     * - LIST screen: poll each ONLINE host every 5 seconds (for CPU ring).
+     * - DETAIL screen: poll ONLY selected ONLINE host (with valid auth & cert) every 2 seconds.
+     * - LIST screen: poll each ONLINE host (with valid auth & cert) every 5 seconds (for CPU ring).
      * - SETTINGS / ADD_HOST: stop metrics polling.
      */
     private fun syncMetricsPolling() {
@@ -710,7 +780,7 @@ class HostViewModel(
                     val selId = snap.selectedHostId
                     if (selId != null) {
                         val m = snap.machineFor(selId)
-                        if (m.status == HostStatus.ONLINE && !m.apiKeyInvalid) {
+                        if (m.status == HostStatus.ONLINE && !m.authBlocked) {
                             desired[selId] = DETAIL_METRICS_INTERVAL_MS
                         }
                     }
@@ -718,7 +788,7 @@ class HostViewModel(
                 AppScreen.LIST -> {
                     for (host in snap.hosts) {
                         val m = snap.machineFor(host.id)
-                        if (m.status == HostStatus.ONLINE && !m.apiKeyInvalid) {
+                        if (m.status == HostStatus.ONLINE && !m.authBlocked) {
                             desired[host.id] = LIST_METRICS_INTERVAL_MS
                         }
                     }
@@ -761,10 +831,11 @@ class HostViewModel(
                     val curSnap = _uiState.value
                     val curHost = curSnap.hostById(hostId) ?: break
                     val curMachine = curSnap.machineFor(hostId)
-                    if (curMachine.status != HostStatus.ONLINE || curMachine.apiKeyInvalid) break
+                    if (curMachine.status != HostStatus.ONLINE || curMachine.authBlocked) break
                     val ip = curSnap.activeTargetIpFor(curHost)
+                    val pinnedCert = curHost.normalizedCertSha256.ifEmpty { null }
                     if (ip != null) {
-                        when (val res = networkClient.fetchMetrics(ip, curHost.effectiveApiKey)) {
+                        when (val res = networkClient.fetchMetrics(ip, curHost.effectiveApiKey, pinnedCert)) {
                             is MetricsFetchResult.Success -> {
                                 if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
                                     _metricsState.update {
@@ -802,6 +873,29 @@ class HostViewModel(
                                 syncMetricsPolling()
                                 break
                             }
+                            MetricsFetchResult.CertMismatch -> {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        machines = MultiHostStateReducer.reduce(
+                                            current.machines,
+                                            hostId,
+                                            HostEvent.CertMismatch,
+                                        ),
+                                    )
+                                }
+                                _metricsState.update {
+                                    it + (
+                                        hostId to MetricsUiPayload(
+                                            state = "cert_mismatch",
+                                            message = HostStateMachine.CERT_MISMATCH_MESSAGE,
+                                            data = null,
+                                            seq = ++metricsSeq,
+                                        )
+                                        )
+                                }
+                                syncMetricsPolling()
+                                break
+                            }
                             is MetricsFetchResult.Failure -> {
                                 if (isInForeground && _uiState.value.machineFor(hostId).status == HostStatus.ONLINE) {
                                     _metricsState.update {
@@ -826,13 +920,16 @@ class HostViewModel(
     }
 
     private suspend fun pollAgentHealth(host: Host): HealthPollOutcome {
+        val pinnedCert = host.normalizedCertSha256.ifEmpty { null }
         val fixedIp = host.fixedIp.trim()
         if (NetworkMath.isValidIpv4(fixedIp)) {
-            return when (val res = networkClient.checkAgentHealth(fixedIp, host.mac)) {
+            return when (val res = networkClient.checkAgentHealth(fixedIp, host.mac, pinnedCert)) {
                 is HealthCheckResult.Online ->
                     HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 is HealthCheckResult.MacMismatch ->
                     HealthPollOutcome(summary = "MAC 不符")
+                is HealthCheckResult.CertMismatch ->
+                    HealthPollOutcome(certMismatch = true, summary = "憑證不符")
                 is HealthCheckResult.Failure ->
                     probePingFallback(fixedIp, "連線失敗")
             }
@@ -843,7 +940,7 @@ class HostViewModel(
         var clearedDueToMismatch = false
 
         if (cachedIp != null) {
-            when (val res = networkClient.checkAgentHealth(cachedIp, host.mac)) {
+            when (val res = networkClient.checkAgentHealth(cachedIp, host.mac, pinnedCert)) {
                 is HealthCheckResult.Online -> {
                     return HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 }
@@ -851,6 +948,9 @@ class HostViewModel(
                     settingsRepository.updateCachedIp(host.id, null)
                     clearedDueToMismatch = true
                     firstFailureSummary = "MAC 不符"
+                }
+                is HealthCheckResult.CertMismatch -> {
+                    return HealthPollOutcome(certMismatch = true, summary = "憑證不符")
                 }
                 is HealthCheckResult.Failure -> {
                     firstFailureSummary = "連線失敗"
@@ -870,13 +970,15 @@ class HostViewModel(
 
         if (discoveredIp != cachedIp || clearedDueToMismatch) {
             settingsRepository.updateCachedIp(host.id, discoveredIp)
-            return when (val res = networkClient.checkAgentHealth(discoveredIp, host.mac)) {
+            return when (val res = networkClient.checkAgentHealth(discoveredIp, host.mac, pinnedCert)) {
                 is HealthCheckResult.Online ->
                     HealthPollOutcome(onlineIp = res.ip, summary = "200 OK")
                 is HealthCheckResult.MacMismatch -> {
                     settingsRepository.updateCachedIp(host.id, null)
                     HealthPollOutcome(summary = "MAC 不符")
                 }
+                is HealthCheckResult.CertMismatch ->
+                    HealthPollOutcome(certMismatch = true, summary = "憑證不符")
                 is HealthCheckResult.Failure ->
                     probePingFallback(discoveredIp, "連線失敗")
             }
@@ -914,6 +1016,7 @@ class HostViewModel(
     private data class HealthPollOutcome(
         val onlineIp: String? = null,
         val pingReachableIp: String? = null,
+        val certMismatch: Boolean = false,
         val summary: String,
         val pingSummary: String? = null,
     )

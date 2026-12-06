@@ -49,7 +49,7 @@ func TestLoadOrInitMigratesLegacyApiKeyAndMac(t *testing.T) {
 	if migrated2 {
 		t.Fatalf("expected migrated=false on second load")
 	}
-	if cfg2 != cfg {
+	if cfg2.APIKey != cfg.APIKey || cfg2.MAC != cfg.MAC || cfg2.Port != cfg.Port || cfg2.IsHTTPAllowed() != cfg.IsHTTPAllowed() {
 		t.Fatalf("config mismatch: got %+v want %+v", cfg2, cfg)
 	}
 }
@@ -130,7 +130,7 @@ func TestLoadOrInitWithLegacyGoCopiesWithoutDeletingOldFile(t *testing.T) {
 	if source2 != MigrationNone {
 		t.Fatalf("expected source=%q on second load, got %q", MigrationNone, source2)
 	}
-	if cfg2 != cfg {
+	if cfg2.APIKey != cfg.APIKey || cfg2.MAC != cfg.MAC || cfg2.Port != cfg.Port || cfg2.IsHTTPAllowed() != cfg.IsHTTPAllowed() {
 		t.Fatalf("config mismatch: got %+v want %+v", cfg2, cfg)
 	}
 }
@@ -166,7 +166,7 @@ func TestRegenerateAPIKeyPreservesMacPortAndWritesAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadReadOnly: %v", err)
 	}
-	if loaded != next {
+	if loaded.APIKey != next.APIKey || loaded.MAC != next.MAC || loaded.Port != next.Port || loaded.IsHTTPAllowed() != next.IsHTTPAllowed() {
 		t.Fatalf("reloaded config mismatch: got %+v want %+v", loaded, next)
 	}
 
@@ -183,5 +183,34 @@ func TestRegenerateAPIKeyPreservesMacPortAndWritesAtomically(t *testing.T) {
 	changed, err := ks.ReloadFromFile(cfgPath)
 	if err != nil || !changed || ks.Get() != next.APIKey {
 		t.Fatalf("KeyStore.ReloadFromFile: changed=%v err=%v key=%q want=%q", changed, err, ks.Get(), next.APIKey)
+	}
+}
+
+func TestAllowHTTPDefaultsTrueAndRespectsExplicitFalse(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+
+	// Existing config without allow_http field must default to true
+	if err := os.WriteFile(cfgPath, []byte(`{"apiKey":"0123456789abcdef0123456789abcdef","mac":"","port":47800}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := LoadOrInitWithLegacyGo(cfgPath, "", "")
+	if err != nil {
+		t.Fatalf("LoadOrInitWithLegacyGo: %v", err)
+	}
+	if !cfg.IsHTTPAllowed() {
+		t.Fatalf("expected allow_http to default to true")
+	}
+
+	// Explicit allow_http=false must be preserved
+	if err := os.WriteFile(cfgPath, []byte(`{"apiKey":"0123456789abcdef0123456789abcdef","mac":"","port":47800,"allow_http":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgFalse, _, err := LoadOrInitWithLegacyGo(cfgPath, "", "")
+	if err != nil {
+		t.Fatalf("LoadOrInitWithLegacyGo allow_http=false: %v", err)
+	}
+	if cfgFalse.IsHTTPAllowed() {
+		t.Fatalf("expected allow_http=false to be preserved")
 	}
 }

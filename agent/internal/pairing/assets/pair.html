@@ -72,6 +72,15 @@
                 </div>
               </div>
             </div>
+            <div class="spec-row spec-row-cert">
+              <span class="spec-label">憑證指紋</span>
+              <div class="key-ctrl">
+                <span id="cert-fp-display" class="key-val tabular" data-fp="{{.CertSHA256}}" title="{{.CertSHA256}}">{{if .CertShort}}{{.CertShort}}{{else}}—{{end}}</span>
+                <div class="key-actions">
+                  <button id="btn-regen-cert" type="button" class="outline-btn outline-btn-accent">重新產生憑證</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div id="key-regen-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="key-regen-confirm-msg">
@@ -79,6 +88,14 @@
             <div class="diag-confirm-actions">
               <button id="btn-regen-cancel" type="button" class="outline-btn">取消</button>
               <button id="btn-regen-ok" type="button" class="outline-btn outline-btn-accent">確定重新產生</button>
+            </div>
+          </div>
+
+          <div id="cert-regen-confirm" class="diag-confirm hidden" role="alertdialog" aria-labelledby="cert-regen-confirm-msg">
+            <p id="cert-regen-confirm-msg" class="diag-confirm-msg">重新產生憑證後，舊憑證會立即失效，所有手機都需要重新掃描 QR Code。確定要繼續嗎？</p>
+            <div class="diag-confirm-actions">
+              <button id="btn-cert-regen-cancel" type="button" class="outline-btn">取消</button>
+              <button id="btn-cert-regen-ok" type="button" class="outline-btn outline-btn-accent">確定重新產生</button>
             </div>
           </div>
 

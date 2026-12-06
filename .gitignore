@@ -32,6 +32,7 @@ gitleaks-report.json
 *.p12
 *.pem
 *.key
+*.crt
 
 # Local agent config files (rooted paths only; never ignore global test fixtures)
 /agent/config.json

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"rouse-host/internal/config"
+	"rouse-host/internal/tlscert"
 )
 
 const (
@@ -60,6 +61,20 @@ type shellExecuteInfoW struct {
 // LaunchElevatedRegenKey spawns rouse-host.exe --regen-key via UAC ("runas")
 // when config.json in ProgramData is not writable by a standard user.
 func LaunchElevatedRegenKey(logger *slog.Logger) error {
+	return launchElevatedCommand("--regen-key", "重新產生 API Key", logger)
+}
+
+// LaunchElevatedRegenCert spawns rouse-host.exe --regen-cert via UAC ("runas")
+// passing the caller's user SID so the non-admin tray process can read the regenerated private key.
+func LaunchElevatedRegenCert(keyReaderSID string, logger *slog.Logger) error {
+	params := "--regen-cert"
+	if sid := strings.TrimSpace(keyReaderSID); sid != "" {
+		params += " --key-reader-sid " + sid
+	}
+	return launchElevatedCommand(params, "重新產生憑證", logger)
+}
+
+func launchElevatedCommand(params string, label string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -69,7 +84,7 @@ func LaunchElevatedRegenKey(logger *slog.Logger) error {
 	}
 	verbPtr, _ := windows.UTF16PtrFromString("runas")
 	filePtr, _ := windows.UTF16PtrFromString(exePath)
-	paramsPtr, _ := windows.UTF16PtrFromString("--regen-key")
+	paramsPtr, _ := windows.UTF16PtrFromString(params)
 
 	var sei shellExecuteInfoW
 	sei.cbSize = uint32(unsafe.Sizeof(sei))
@@ -82,7 +97,7 @@ func LaunchElevatedRegenKey(logger *slog.Logger) error {
 	r1, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
 	if r1 == 0 {
 		if errno, ok := callErr.(syscall.Errno); ok && uintptr(errno) == errCancelledCode {
-			logger.Info("user cancelled UAC prompt for --regen-key")
+			logger.Info("user cancelled UAC prompt", "params", params)
 			return ErrCancelled
 		}
 		return fmt.Errorf("ShellExecuteExW(runas) failed: %w", callErr)
@@ -91,17 +106,17 @@ func LaunchElevatedRegenKey(logger *slog.Logger) error {
 		defer windows.CloseHandle(sei.hProcess)
 		waitRes, waitErr := windows.WaitForSingleObject(sei.hProcess, 30_000)
 		if waitErr != nil {
-			return fmt.Errorf("wait elevated regen-key process: %w", waitErr)
+			return fmt.Errorf("wait elevated process: %w", waitErr)
 		}
 		if waitRes == uint32(windows.WAIT_TIMEOUT) {
-			return errors.New("重新產生 API Key 逾時")
+			return fmt.Errorf("%s逾時", label)
 		}
 		var exitCode uint32
 		if err := windows.GetExitCodeProcess(sei.hProcess, &exitCode); err != nil {
-			return fmt.Errorf("get elevated regen-key exit code: %w", err)
+			return fmt.Errorf("get elevated exit code: %w", err)
 		}
 		if exitCode != 0 {
-			return fmt.Errorf("重新產生 API Key 失敗（錯誤代碼 %d）", exitCode)
+			return fmt.Errorf("%s失敗（錯誤代碼 %d）", label, exitCode)
 		}
 	}
 	return nil
@@ -142,8 +157,9 @@ func runHidden(ctx context.Context, name string, args ...string) (string, error)
 	return strings.TrimSpace(out.String()), err
 }
 
-// RunInitConfig verifies admin privileges and initializes/migrates C:\ProgramData\Rouse\config.json.
-func RunInitConfig(logger *slog.Logger) error {
+// RunInitConfig verifies admin privileges, initializes/migrates C:\ProgramData\Rouse\config.json,
+// and ensures the self-signed HTTPS certificate and private key exist (never overwriting existing cert).
+func RunInitConfig(keyReaderSID string, logger *slog.Logger) error {
 	if !IsElevated() {
 		return ErrAdminRequired
 	}
@@ -156,8 +172,22 @@ func RunInitConfig(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	bundle, certCreated, certErr := tlscert.LoadOrGenerate(
+		tlscert.DefaultCertPath(),
+		tlscert.DefaultKeyPath(),
+		keyReaderSID,
+	)
+	if certErr != nil {
+		return fmt.Errorf("init tls cert: %w", certErr)
+	}
 	if logger != nil {
-		logger.Info("init-config completed", "path", config.DefaultConfigPath(), "migrationSource", source, "port", cfg.Port)
+		logger.Info("init-config completed",
+			"path", config.DefaultConfigPath(),
+			"migrationSource", source,
+			"port", cfg.Port,
+			"certCreated", certCreated,
+			"certFingerprint", tlscert.ShortFingerprint(bundle.Fingerprint),
+		)
 	}
 	return nil
 }
@@ -228,7 +258,7 @@ func RunCleanupLegacy(installDir string, logger *slog.Logger) error {
 	return nil
 }
 
-// RunFirewall adds or removes the two fixed Private-profile inbound firewall rules.
+// RunFirewall adds or removes the Private-profile inbound firewall rules (HTTP 47800, HTTPS 47801, ICMPv4 Echo).
 // When adding, legacy WolAgent rule names are removed first to avoid stale duplicates.
 func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 	if logger == nil {
@@ -275,6 +305,41 @@ func RunFirewall(action string, programPath string, logger *slog.Logger) error {
 		}
 	}
 
+	return nil
+}
+
+// RunFirewallHTTPS adds or removes only the Private-profile inbound TCP 47801 rule.
+func RunFirewallHTTPS(action string, programPath string, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if !IsElevated() {
+		return ErrAdminRequired
+	}
+	if action != "add" && action != "remove" {
+		return fmt.Errorf("unsupported firewall action %q (expected add or remove)", action)
+	}
+	if programPath == "" {
+		if exe, err := os.Executable(); err == nil {
+			programPath = exe
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	spec := BuildHTTPSFirewallRuleSpec(config.DefaultHTTPSPort, programPath)
+	if firewallRuleExists(ctx, spec.Name) {
+		if out, err := runHidden(ctx, "netsh.exe", spec.DeleteArgs...); err != nil {
+			return fmt.Errorf("delete firewall rule %q: %w (%s)", spec.Name, err, out)
+		}
+		logger.Info("removed firewall rule", "name", spec.Name)
+	}
+	if action == "add" {
+		if out, err := runHidden(ctx, "netsh.exe", spec.AddArgs...); err != nil {
+			return fmt.Errorf("add firewall rule %q: %w (%s)", spec.Name, err, out)
+		}
+		logger.Info("added firewall rule", "name", spec.Name, "port", config.DefaultHTTPSPort)
+	}
 	return nil
 }
 

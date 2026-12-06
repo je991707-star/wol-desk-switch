@@ -334,4 +334,34 @@ class HostStateMachineTest {
         assertFalse(states[hostB]?.apiKeyInvalid == true)
         assertNull(states[hostB]?.errorMessage)
     }
+
+    @Test
+    fun certMismatchBlocksAuthRequestsPreservesErrorAndRecoversOnRescan() {
+        var state = HostStateMachine.reduce(
+            HostMachineState(),
+            HostEvent.HealthSucceeded(ip = "192.168.1.105", nowMs = 1_000L, shutdownTimeoutSec = 120),
+        )
+        assertEquals(HostStatus.ONLINE, state.status)
+        assertFalse(state.certMismatch)
+        assertFalse(state.authBlocked)
+
+        state = HostStateMachine.reduce(state, HostEvent.CertMismatch)
+        assertTrue(state.certMismatch)
+        assertTrue(state.authBlocked)
+        assertEquals(HostStateMachine.CERT_MISMATCH_MESSAGE, state.errorMessage)
+
+        // Ping / OFF transitions preserve certMismatch error (never silently clears)
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.105", 6_000L, 120))
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.105", 11_000L, 120))
+        state = HostStateMachine.reduce(state, HostEvent.PingSucceeded("192.168.1.105", 16_000L, 120))
+        assertEquals(HostStatus.WAITING_LOGIN, state.status)
+        assertTrue(state.certMismatch)
+        assertEquals(HostStateMachine.CERT_MISMATCH_MESSAGE, state.errorMessage)
+
+        // Rescan QR with updated fingerprint -> CertRecovered clears certMismatch and message
+        state = HostStateMachine.reduce(state, HostEvent.CertRecovered)
+        assertFalse(state.certMismatch)
+        assertFalse(state.authBlocked)
+        assertNull(state.errorMessage)
+    }
 }

@@ -15,7 +15,11 @@ data class HostMachineState(
     val errorMessage: String? = null,
     val resolvedIp: String? = null,
     val apiKeyInvalid: Boolean = false,
-)
+    val certMismatch: Boolean = false,
+) {
+    val authBlocked: Boolean
+        get() = apiKeyInvalid || certMismatch
+}
 
 sealed interface HostEvent {
     data class PowerButtonPressed(val nowMs: Long) : HostEvent
@@ -27,6 +31,8 @@ sealed interface HostEvent {
     data class TimeoutTick(val nowMs: Long, val bootTimeoutSec: Int, val shutdownTimeoutSec: Int) : HostEvent
     data object AuthFailed : HostEvent
     data object AuthRecovered : HostEvent
+    data object CertMismatch : HostEvent
+    data object CertRecovered : HostEvent
     data object ClearError : HostEvent
     data object HostConfigChanged : HostEvent
 }
@@ -42,9 +48,13 @@ object HostStateMachine {
     const val BOOT_FAILED_MESSAGE = "開機失敗"
     const val SHUTDOWN_FAILED_MESSAGE = "關機失敗"
     const val API_KEY_INVALID_MESSAGE = "API Key 已失效，請重新掃描"
+    const val CERT_MISMATCH_MESSAGE = "主機憑證已變更，請重新掃描"
 
-    private fun preservedAuthError(state: HostMachineState): String? =
-        if (state.apiKeyInvalid) API_KEY_INVALID_MESSAGE else null
+    private fun preservedAuthError(state: HostMachineState): String? = when {
+        state.certMismatch -> CERT_MISMATCH_MESSAGE
+        state.apiKeyInvalid -> API_KEY_INVALID_MESSAGE
+        else -> null
+    }
 
     fun reduce(state: HostMachineState, event: HostEvent): HostMachineState {
         return when (event) {
@@ -52,13 +62,35 @@ object HostStateMachine {
 
             HostEvent.AuthFailed -> state.copy(
                 apiKeyInvalid = true,
-                errorMessage = API_KEY_INVALID_MESSAGE,
+                errorMessage = if (state.certMismatch) CERT_MISMATCH_MESSAGE else API_KEY_INVALID_MESSAGE,
             )
 
-            HostEvent.AuthRecovered -> state.copy(
-                apiKeyInvalid = false,
-                errorMessage = if (state.errorMessage == API_KEY_INVALID_MESSAGE) null else state.errorMessage,
+            HostEvent.AuthRecovered -> {
+                val next = state.copy(apiKeyInvalid = false)
+                next.copy(
+                    errorMessage = if (state.errorMessage == API_KEY_INVALID_MESSAGE) {
+                        preservedAuthError(next)
+                    } else {
+                        state.errorMessage
+                    },
+                )
+            }
+
+            HostEvent.CertMismatch -> state.copy(
+                certMismatch = true,
+                errorMessage = CERT_MISMATCH_MESSAGE,
             )
+
+            HostEvent.CertRecovered -> {
+                val next = state.copy(certMismatch = false)
+                next.copy(
+                    errorMessage = if (state.errorMessage == CERT_MISMATCH_MESSAGE) {
+                        preservedAuthError(next)
+                    } else {
+                        state.errorMessage
+                    },
+                )
+            }
 
             HostEvent.ClearError -> state.copy(errorMessage = null)
 

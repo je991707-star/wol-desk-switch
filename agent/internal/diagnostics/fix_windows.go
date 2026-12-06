@@ -176,6 +176,9 @@ func RunFix(ctx context.Context, id string, configuredMAC string, logger *slog.L
 		case IDFirewall:
 			exePath, _ := os.Executable()
 			err = admin.RunFirewall("add", exePath, logger)
+		case IDFirewallHTTPS:
+			exePath, _ := os.Executable()
+			err = admin.RunFirewallHTTPS("add", exePath, logger)
 		}
 
 		if err != nil {

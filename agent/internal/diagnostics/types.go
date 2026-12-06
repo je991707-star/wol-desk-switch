@@ -21,10 +21,11 @@ const (
 	IDWolMagic    = "wol_magic"
 	IDWolShutdown = "wol_shutdown"
 	IDEEE         = "eee"
-	IDNetProfile  = "net_profile"
-	IDFirewall    = "firewall"
-	IDACPower     = "ac_power"
-	IDBIOS        = "bios"
+	IDNetProfile    = "net_profile"
+	IDFirewall      = "firewall"
+	IDFirewallHTTPS = "firewall_https"
+	IDACPower       = "ac_power"
+	IDBIOS          = "bios"
 )
 
 var (

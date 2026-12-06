@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	DefaultPort = 47800
+	DefaultPort      = 47800
+	DefaultHTTPSPort = 47801
 
 	MigrationNone         = ""
 	MigrationLegacyGo     = "wolagent-config"
@@ -23,10 +24,22 @@ const (
 )
 
 type Config struct {
-	APIKey string `json:"apiKey"`
-	MAC    string `json:"mac"`
-	Port   int    `json:"port"`
+	APIKey    string `json:"apiKey"`
+	MAC       string `json:"mac"`
+	Port      int    `json:"port"`
+	AllowHTTP *bool  `json:"allow_http,omitempty"`
 }
+
+// IsHTTPAllowed reports whether the legacy HTTP 47800 listener should be enabled.
+// Defaults to true when allow_http is omitted (e.g. upgrading from an older config.json).
+func (c Config) IsHTTPAllowed() bool {
+	if c.AllowHTTP == nil {
+		return true
+	}
+	return *c.AllowHTTP
+}
+
+func BoolPtr(v bool) *bool { return &v }
 
 type legacyAppSettings struct {
 	Port   int    `json:"Port"`
@@ -94,6 +107,10 @@ func LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string) (
 				changed = true
 			}
 		}
+		if cfg.AllowHTTP == nil {
+			cfg.AllowHTTP = BoolPtr(true)
+			changed = true
+		}
 		if changed {
 			_ = Save(configPath, cfg)
 		}
@@ -104,7 +121,7 @@ func LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string) (
 		return Config{}, MigrationNone, fmt.Errorf("read config %s: %w", configPath, readErr)
 	}
 
-	cfg = Config{Port: DefaultPort}
+	cfg = Config{Port: DefaultPort, AllowHTTP: BoolPtr(true)}
 
 	// 1. Try copying legacy Go WolAgent config.json (do NOT delete old file here).
 	if legacyGoPath != "" {
@@ -115,6 +132,9 @@ func LoadOrInitWithLegacyGo(configPath, legacyGoPath, legacyDotNetPath string) (
 					cfg.Port = oldCfg.Port
 				}
 				cfg.APIKey = strings.TrimSpace(oldCfg.APIKey)
+				if oldCfg.AllowHTTP != nil {
+					cfg.AllowHTTP = BoolPtr(*oldCfg.AllowHTTP)
+				}
 				if m := strings.TrimSpace(oldCfg.MAC); m != "" {
 					if norm, nErr := netinfo.NormalizeMAC(m); nErr == nil {
 						cfg.MAC = norm
@@ -225,6 +245,9 @@ func RegenerateAPIKey(configPath string) (Config, error) {
 	}
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = DefaultPort
+	}
+	if cfg.AllowHTTP == nil {
+		cfg.AllowHTTP = BoolPtr(true)
 	}
 	newKey, err := GenerateAPIKey()
 	if err != nil {
