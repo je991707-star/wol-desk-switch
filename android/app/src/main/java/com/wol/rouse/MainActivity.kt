@@ -91,7 +91,9 @@ class MainActivity : ComponentActivity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     uiReady = true
-                    pushStateToWeb(viewModel.uiState.value)
+                    if (viewModel.uiState.value.isLoaded) {
+                        pushStateToWeb(viewModel.uiState.value)
+                    }
                     pushMetricsToWeb(viewModel.metricsState.value)
                 }
             }

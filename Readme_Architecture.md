@@ -40,7 +40,7 @@
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/rouse/`）
 - `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、全部主機手動立即重整 `onRefreshAll`、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描與 `certSha256` 傳遞、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態（含 `certMismatch`、`hasCertPin`）與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
-- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表；`selectHost` 依 `HostStateMachine.canOpenDetail` 僅允許 `ONLINE` 主機進入詳情，並提供 `refreshAllHosts` 立即觸發所有主機健康檢查與指標重整）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 且 `!authBlocked` 之主機每 2 秒輪詢、主機列表對所有 `ONLINE` 且 `!authBlocked` 之主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；任一需驗證 API 收到 401 派發 `AuthFailed`，任一 HTTPS 請求發生憑證指紋不符派發 `CertMismatch`（兩者皆立即停止 `/metrics` 與關機請求、不退回 HTTP）；新增主機或重掃 QR Code 時若 MAC 與既有主機相同則更新其 Key、名稱與 `certSha256` 並派發 `AuthRecovered`／`CertRecovered` 自動恢復連線。
+- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表；`selectHost` 依 `HostStateMachine.canOpenDetail` 僅允許 `ONLINE` 主機進入詳情，並提供 `refreshAllHosts` 立即觸發所有主機健康檢查與指標重整）；冷啟動或初次載入主機清單時由 `shouldStartHealthPollImmediately` 立即執行首次 `/health` 探測（不空等 5 秒），並於背景 IO 執行緒更新區網廣播位址；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 且 `!authBlocked` 之主機每 2 秒輪詢、主機列表對所有 `ONLINE` 且 `!authBlocked` 之主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；任一需驗證 API 收到 401 派發 `AuthFailed`，任一 HTTPS 請求發生憑證指紋不符派發 `CertMismatch`（兩者皆立即停止 `/metrics` 與關機請求、不退回 HTTP）；新增主機或重掃 QR Code 時若 MAC 與既有主機相同則更新其 Key、名稱與 `certSha256` 並派發 `AuthRecovered`／`CertRecovered` 自動恢復連線。
 - `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），含 `canOpenDetail`（僅 `ONLINE` 回傳 `true`）、`apiKeyInvalid`、`certMismatch`、`authBlocked` 欄位與 `AuthFailed`／`AuthRecovered`／`CertMismatch`／`CertRecovered`／`ClearError` 事件及主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
 - `wol/MacAddress.kt`：Pure Kotlin MAC 位址解析、格式驗證（接受 `:` 或 `-` 分隔與 1–2 位十六進位）與正規化（轉大寫、統一 `:`、補齊前導 0）。
 - `wol/MagicPacket.kt`：Pure Kotlin 102-byte Magic Packet payload 建構，以及取得／釋放 `WifiManager.MulticastLock` 並透過 UDP 廣播至 port 9 與 7（各 3 次、間隔 100ms）的傳送實作。
@@ -53,6 +53,7 @@
 - `data/Settings.kt`：DataStore 偏好設定儲存層（`Host`、`SettingsMigration` 與 `SettingsRepository`），以 `List<Host>` JSON 陣列持久化各主機固定 UUID `id`、名稱、MAC、固定 IP、廣播覆寫、API Key（相容遷移舊 `token` 欄位）、HTTPS 憑證指紋 `certSha256`（更新時不會因舊版 QR 靜默清空既有釘選指紋）、開機逾時（預設 90 秒）與快取 IP；讀取舊資料時自動補齊／去重 UUID、移除空白舊版佔位資料並寫回，提供依 MAC 去重新增／更新、依 `hostId` 修改／刪除／快取 IP 更新。
 
 ### JVM 單元測試（`android/app/src/test/java/com/wol/rouse/`）
+- `HostViewModelPolicyTest.kt`：冷啟動首次載入立即探測、執行中輪詢不因非強制更新被中斷、以及強制重整立即重新探測策略測試。
 - `data/SettingsMigrationTest.kt`：舊版缺 `id`／非 UUID／`token` 欄位遷移、重複 UUID 去重、空白舊佔位主機清理、冪等讀取與 `upsertByMac` 更新 `certSha256`（且不靜默清除既有指紋）測試。
 - `wol/MacAddressTest.kt`：MAC 位址解析、格式驗證、補齊前導 0 與正規化測試。
 - `wol/MagicPacketTest.kt`：Magic Packet 102-byte payload 結構與異常輸入測試。

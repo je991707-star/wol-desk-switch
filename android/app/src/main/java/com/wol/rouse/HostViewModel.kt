@@ -21,6 +21,7 @@ import com.wol.rouse.state.HostStateMachine
 import com.wol.rouse.state.HostStatus
 import com.wol.rouse.state.MultiHostStateReducer
 import com.wol.rouse.wol.MacAddress
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -120,11 +122,11 @@ class HostViewModel(
     private var initialRouteApplied: Boolean = false
 
     init {
-        refreshDetectedBroadcast()
         viewModelScope.launch {
             settingsRepository.ensureMigrated()
             observeSettings()
         }
+        refreshDetectedBroadcastAsync()
         startTicker()
     }
 
@@ -132,7 +134,7 @@ class HostViewModel(
         if (isInForeground == foreground) return
         isInForeground = foreground
         if (foreground) {
-            refreshDetectedBroadcast()
+            refreshDetectedBroadcastAsync()
             syncHealthPolling(immediate = true)
             syncMetricsPolling()
         } else {
@@ -243,8 +245,17 @@ class HostViewModel(
         _uiState.update { it.copy(detectedBroadcast = detected) }
     }
 
+    private fun refreshDetectedBroadcastAsync() {
+        viewModelScope.launch {
+            val detected = withContext(Dispatchers.IO) {
+                networkClient.detectWifiSubnet()?.broadcastAddress.orEmpty()
+            }
+            _uiState.update { it.copy(detectedBroadcast = detected) }
+        }
+    }
+
     fun refreshAllHosts() {
-        refreshDetectedBroadcast()
+        refreshDetectedBroadcastAsync()
         if (!isInForeground) return
         syncHealthPolling(immediate = true)
         for ((_, job) in metricsPollingJobs.values) {
@@ -698,8 +709,9 @@ class HostViewModel(
 
         for (id in configuredIds) {
             val existing = healthPollingJobs[id]
-            if (existing == null || !existing.isActive || immediate) {
-                restartHostHealthPolling(id, immediate = immediate)
+            val hasActiveJob = existing != null && existing.isActive
+            if (shouldStartHealthPollImmediately(hasActiveJob = hasActiveJob, forceImmediate = immediate)) {
+                restartHostHealthPolling(id, immediate = true)
             }
         }
     }
@@ -1038,5 +1050,18 @@ class HostViewModel(
         private const val TICKER_INTERVAL_MS = 1_000L
         private const val DETAIL_METRICS_INTERVAL_MS = 2_000L
         private const val LIST_METRICS_INTERVAL_MS = 5_000L
+
+        /**
+         * Determines whether [syncHealthPolling] should launch an immediate health check
+         * for a host:
+         * - Cold start / newly added host (`hasActiveJob == false`): ALWAYS probe immediately
+         *   instead of waiting [HostStateMachine.POLL_INTERVAL_MS] (5 seconds).
+         * - Already-active job when non-forced (e.g. cachedIp saved): keep running uninterrupted.
+         * - Forced refresh (manual reload / foreground / config changed): re-probe immediately.
+         */
+        internal fun shouldStartHealthPollImmediately(
+            hasActiveJob: Boolean,
+            forceImmediate: Boolean,
+        ): Boolean = !hasActiveJob || forceImmediate
     }
 }
