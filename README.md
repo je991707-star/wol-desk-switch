@@ -8,9 +8,6 @@
 [![Android](https://img.shields.io/badge/Android-API%2024%2B-3DDC84.svg)](android/app/build.gradle.kts)
 <!-- TODO: 請補充 CI Build Status / GitHub Release / Code Coverage 等徽章 -->
 
-<!-- 請替換成實際截圖 -->
-![Rouse 介面預覽](docs/images/screenshot-placeholder.png)
-
 > 目前版本處於 Pre-alpha 階段（`v0.0.0-prealpha2`），架構與介面仍可能調整。
 
 ---
