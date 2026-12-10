@@ -45,10 +45,12 @@
   var viewAdd = document.getElementById("view-add");
 
   // List elements
+  var listWifiWarning = document.getElementById("list-wifi-warning");
   var hostGrid = document.getElementById("host-grid");
   var listEmpty = document.getElementById("list-empty");
 
   // Detail elements
+  var detailWifiWarning = document.getElementById("detail-wifi-warning");
   var btnDetailBack = document.getElementById("btn-detail-back");
   var btnHostSwitcher = document.getElementById("btn-host-switcher");
   var detailHostName = document.getElementById("detail-host-name");
@@ -1810,6 +1812,16 @@
     }
 
     showOnlyScreen(screen);
+
+    var wifiDown = appState.wifiConnected === false;
+    if (listWifiWarning) {
+      if (wifiDown) listWifiWarning.classList.remove("hidden");
+      else listWifiWarning.classList.add("hidden");
+    }
+    if (detailWifiWarning) {
+      if (wifiDown) detailWifiWarning.classList.remove("hidden");
+      else detailWifiWarning.classList.add("hidden");
+    }
 
     if (screen === "DETAIL") {
       renderDetailScreen(appState);

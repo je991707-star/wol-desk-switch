@@ -1,11 +1,15 @@
 package com.wol.rouse.network
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import com.wol.rouse.wol.MacAddress
 import com.wol.rouse.wol.MagicPacket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -26,9 +30,14 @@ data class WifiSubnetInfo(
 )
 
 interface HostNetworkClient {
+    fun isWifiConnected(): Boolean
     fun detectWifiSubnet(): WifiSubnetInfo?
     suspend fun sendMagicPacket(mac: String, broadcastAddress: String)
-    suspend fun resolveIpByMac(mac: String, nowMs: Long = System.currentTimeMillis()): String?
+    suspend fun resolveIpByMac(
+        mac: String,
+        nowMs: Long = System.currentTimeMillis(),
+        forceSubnetScan: Boolean = false,
+    ): String?
     suspend fun checkAgentHealth(ip: String, expectedMac: String, certSha256: String? = null): HealthCheckResult
     suspend fun pingHost(ip: String, timeoutSec: Int = 1): PingResult
     suspend fun fetchMetrics(ip: String, apiKey: String, certSha256: String? = null): MetricsFetchResult
@@ -48,6 +57,8 @@ class AndroidHostNetworkClient(
     context: Context,
 ) : HostNetworkClient {
     private val appContext = context.applicationContext
+    private val connectivityManager: ConnectivityManager? =
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val wifiManager: WifiManager? =
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
 
@@ -60,8 +71,34 @@ class AndroidHostNetworkClient(
     // Never installed as global HttpsURLConnection / SSLContext default.
     private val tlsConfigsByFingerprint = ConcurrentHashMap<String, PinnedTlsConfig>()
 
+    // Serializes subnet UDP scans across concurrent multi-host polls so sibling hosts wait
+    // for an in-flight scan to finish and immediately read the populated ARP table.
+    private val subnetScanMutex = Mutex()
+
     @Volatile
     private var lastSubnetScanAtMs: Long = 0L
+
+    @Suppress("DEPRECATION")
+    override fun isWifiConnected(): Boolean {
+        val cm = connectivityManager
+        if (cm != null) {
+            val active = runCatching { cm.activeNetwork }.getOrNull()
+            if (active != null) {
+                val caps = runCatching { cm.getNetworkCapabilities(active) }.getOrNull()
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return true
+                }
+            }
+            val anyWifi = runCatching {
+                cm.allNetworks.any { net ->
+                    cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                }
+            }.getOrDefault(false)
+            return anyWifi
+        }
+        val dhcp = runCatching { wifiManager?.dhcpInfo }.getOrNull()
+        return dhcp != null && dhcp.ipAddress != 0
+    }
 
     private fun openHostConnection(
         ip: String,
@@ -132,23 +169,37 @@ class AndroidHostNetworkClient(
     /**
      * Resolves host IP from `/proc/net/arp`:
      * 1. Reads `/proc/net/arp` directly first; returns immediately if found (no scan).
-     * 2. Only triggers a subnet UDP scan if not found AND at least 60s elapsed since last scan.
-     * 3. Reads `/proc/net/arp` again after the scan settles.
+     * 2. Serializes subnet UDP scans via [subnetScanMutex] so concurrent multi-host polls
+     *    await an in-flight scan instead of failing immediately under the 60s cooldown.
+     * 3. Only triggers a subnet UDP scan if still not found AND (forceSubnetScan or >=60s elapsed).
+     * 4. Reads `/proc/net/arp` again after the scan settles.
      */
-    override suspend fun resolveIpByMac(mac: String, nowMs: Long): String? = withContext(Dispatchers.IO) {
+    override suspend fun resolveIpByMac(
+        mac: String,
+        nowMs: Long,
+        forceSubnetScan: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
         readArpTableAndFind(mac)?.let { return@withContext it }
 
-        val elapsedSinceLastScan = nowMs - lastSubnetScanAtMs
-        if (lastSubnetScanAtMs > 0L && elapsedSinceLastScan < HostNetworkClient.SUBNET_SCAN_MIN_INTERVAL_MS) {
-            return@withContext null
-        }
+        subnetScanMutex.withLock {
+            readArpTableAndFind(mac)?.let { return@withLock it }
 
-        val subnet = detectWifiSubnet() ?: return@withContext null
-        lastSubnetScanAtMs = nowMs
-        val targets = NetworkMath.subnetScanTargets(subnet.deviceIp, subnet.prefixLength)
-        scanSubnetWithUdp(targets)
-        delay(ARP_SETTLE_DELAY_MS)
-        readArpTableAndFind(mac)
+            val currentMs = maxOf(nowMs, System.currentTimeMillis())
+            val elapsedSinceLastScan = currentMs - lastSubnetScanAtMs
+            if (!forceSubnetScan &&
+                lastSubnetScanAtMs > 0L &&
+                elapsedSinceLastScan < HostNetworkClient.SUBNET_SCAN_MIN_INTERVAL_MS
+            ) {
+                return@withLock null
+            }
+
+            val subnet = detectWifiSubnet() ?: return@withLock null
+            val targets = NetworkMath.subnetScanTargets(subnet.deviceIp, subnet.prefixLength)
+            scanSubnetWithUdp(targets)
+            delay(ARP_SETTLE_DELAY_MS)
+            lastSubnetScanAtMs = System.currentTimeMillis()
+            readArpTableAndFind(mac)
+        }
     }
 
     override suspend fun checkAgentHealth(
@@ -363,7 +414,10 @@ class AndroidHostNetworkClient(
     private fun detectSubnetFromNetworkInterfaces(): WifiSubnetInfo? {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val ordered = interfaces.sortedByDescending { it.name.startsWith("wlan", ignoreCase = true) }
+            val ordered = interfaces.filter { iface ->
+                val n = iface.name.lowercase()
+                n.startsWith("wlan") || n.startsWith("wifi") || n.startsWith("eth")
+            }.sortedByDescending { it.name.startsWith("wlan", ignoreCase = true) }
             for (iface in ordered) {
                 if (!iface.isUp || iface.isLoopback) continue
                 for (addr in iface.interfaceAddresses) {

@@ -133,6 +133,7 @@ powershell -ExecutionPolicy Bypass -File ".\agent\installer\linux\build-linux.ps
   ```bash
   sudo apt install ./rouse-host_<版本>_amd64.deb
   sudo rouse-host --pair-qr
+  sudo rouse-host --check
   ```
 - **其他 x64 Linux 發行版（Fedora / Arch / openSUSE 等）**：
   ```bash

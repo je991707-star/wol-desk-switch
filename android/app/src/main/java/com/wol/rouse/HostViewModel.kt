@@ -57,6 +57,7 @@ data class AppUiState(
     val screen: AppScreen = AppScreen.LIST,
     val selectedHostId: String? = null,
     val detectedBroadcast: String = "",
+    val wifiConnected: Boolean = true,
     val toastMessage: String? = null,
     val toastSeq: Long = 0L,
     val isLoaded: Boolean = false,
@@ -241,23 +242,44 @@ class HostViewModel(
     }
 
     fun refreshDetectedBroadcast() {
-        val detected = networkClient.detectWifiSubnet()?.broadcastAddress.orEmpty()
-        _uiState.update { it.copy(detectedBroadcast = detected) }
+        val wifiOk = networkClient.isWifiConnected()
+        val detected = if (wifiOk) networkClient.detectWifiSubnet()?.broadcastAddress.orEmpty() else ""
+        _uiState.update { it.copy(detectedBroadcast = detected, wifiConnected = wifiOk) }
     }
 
     private fun refreshDetectedBroadcastAsync() {
         viewModelScope.launch {
-            val detected = withContext(Dispatchers.IO) {
-                networkClient.detectWifiSubnet()?.broadcastAddress.orEmpty()
+            val (wifiOk, detected) = withContext(Dispatchers.IO) {
+                val ok = networkClient.isWifiConnected()
+                val bcast = if (ok) networkClient.detectWifiSubnet()?.broadcastAddress.orEmpty() else ""
+                ok to bcast
             }
-            _uiState.update { it.copy(detectedBroadcast = detected) }
+            _uiState.update { it.copy(detectedBroadcast = detected, wifiConnected = wifiOk) }
+        }
+    }
+
+    fun onWifiConnectivityChanged(connected: Boolean) {
+        val wasConnected = _uiState.value.wifiConnected
+        _uiState.update { it.copy(wifiConnected = connected) }
+        if (connected) {
+            refreshDetectedBroadcastAsync()
+            if (!wasConnected && isInForeground) {
+                refreshAllHosts()
+            }
+        }
+    }
+
+    fun refreshWifiState() {
+        viewModelScope.launch {
+            val connected = withContext(Dispatchers.IO) { networkClient.isWifiConnected() }
+            onWifiConnectivityChanged(connected)
         }
     }
 
     fun refreshAllHosts() {
         refreshDetectedBroadcastAsync()
         if (!isInForeground) return
-        syncHealthPolling(immediate = true)
+        syncHealthPolling(immediate = true, forceSubnetScan = true)
         for ((_, job) in metricsPollingJobs.values) {
             job.cancel()
         }
@@ -692,7 +714,7 @@ class HostViewModel(
         metricsPollingJobs.clear()
     }
 
-    private fun syncHealthPolling(immediate: Boolean) {
+    private fun syncHealthPolling(immediate: Boolean, forceSubnetScan: Boolean = false) {
         if (!isInForeground) {
             stopAllPolling()
             return
@@ -711,12 +733,16 @@ class HostViewModel(
             val existing = healthPollingJobs[id]
             val hasActiveJob = existing != null && existing.isActive
             if (shouldStartHealthPollImmediately(hasActiveJob = hasActiveJob, forceImmediate = immediate)) {
-                restartHostHealthPolling(id, immediate = true)
+                restartHostHealthPolling(id, immediate = true, forceSubnetScan = forceSubnetScan)
             }
         }
     }
 
-    private fun restartHostHealthPolling(hostId: String, immediate: Boolean) {
+    private fun restartHostHealthPolling(
+        hostId: String,
+        immediate: Boolean,
+        forceSubnetScan: Boolean = false,
+    ) {
         healthPollingJobs.remove(hostId)?.cancel()
         if (!isInForeground) return
 
@@ -724,10 +750,12 @@ class HostViewModel(
             if (!immediate) {
                 delay(HostStateMachine.POLL_INTERVAL_MS)
             }
+            var useForceScan = forceSubnetScan
             while (isActive && isInForeground) {
                 val host = _uiState.value.hostById(hostId) ?: break
                 if (MacAddress.isValid(host.mac)) {
-                    val outcome = pollAgentHealth(host)
+                    val outcome = pollAgentHealth(host, forceSubnetScan = useForceScan)
+                    useForceScan = false
                     val now = System.currentTimeMillis()
                     _uiState.update { current ->
                         val curHost = current.hostById(hostId) ?: return@update current
@@ -944,7 +972,7 @@ class HostViewModel(
         }
     }
 
-    private suspend fun pollAgentHealth(host: Host): HealthPollOutcome {
+    private suspend fun pollAgentHealth(host: Host, forceSubnetScan: Boolean = false): HealthPollOutcome {
         val pinnedCert = host.normalizedCertSha256.ifEmpty { null }
         val fixedIp = host.fixedIp.trim()
         if (NetworkMath.isValidIpv4(fixedIp)) {
@@ -983,7 +1011,11 @@ class HostViewModel(
             }
         }
 
-        val discoveredIp = networkClient.resolveIpByMac(host.mac, System.currentTimeMillis())
+        val discoveredIp = networkClient.resolveIpByMac(
+            mac = host.mac,
+            nowMs = System.currentTimeMillis(),
+            forceSubnetScan = forceSubnetScan,
+        )
         if (discoveredIp == null) {
             if (cachedIp != null && !clearedDueToMismatch) {
                 return probePingFallback(cachedIp, firstFailureSummary ?: "連線失敗")

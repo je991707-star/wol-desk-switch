@@ -5,6 +5,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -41,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private var uiReady = false
     private var pendingQrMode: String = "add"
     private var pendingQrHostId: String = ""
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
 
     private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@registerForActivityResult
@@ -136,12 +141,42 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        registerWifiCallback()
         viewModel.setForeground(true)
     }
 
     override fun onStop() {
+        unregisterWifiCallback()
         viewModel.setForeground(false)
         super.onStop()
+    }
+
+    private fun registerWifiCallback() {
+        if (wifiCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runOnUiThread { viewModel.onWifiConnectivityChanged(true) }
+            }
+
+            override fun onLost(network: Network) {
+                runOnUiThread { viewModel.refreshWifiState() }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            wifiCallback = cb
+        }
+    }
+
+    private fun unregisterWifiCallback() {
+        val cb = wifiCallback ?: return
+        wifiCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
     }
 
     override fun onResume() {
@@ -201,6 +236,7 @@ class MainActivity : ComponentActivity() {
             selectedHostId = state.selectedHostId,
             hosts = hostDtos,
             detectedBroadcast = state.detectedBroadcast,
+            wifiConnected = state.wifiConnected,
             toast = state.toastMessage,
             toastSeq = state.toastSeq,
         )
@@ -372,6 +408,7 @@ private data class JsMultiHostState(
     val selectedHostId: String?,
     val hosts: List<JsHostItem>,
     val detectedBroadcast: String,
+    val wifiConnected: Boolean = true,
     val toast: String?,
     val toastSeq: Long,
 )

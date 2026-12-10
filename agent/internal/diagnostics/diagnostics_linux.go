@@ -46,6 +46,7 @@ func (c *linuxChecker) Run(ctx context.Context) Report {
 		checkLinuxEthtoolWOL(ctx, ifaceName),
 		checkLinuxFirewallPort(ctx, IDFirewall, "防火牆規則（HTTP 47800）", config.DefaultPort),
 		checkLinuxFirewallPort(ctx, IDFirewallHTTPS, "HTTPS port 47801 防火牆規則", config.DefaultHTTPSPort),
+		checkLinuxShutdownPermission(),
 		checkLinuxPowerSupply(),
 		{
 			ID:          IDBIOS,
@@ -262,6 +263,32 @@ func checkLinuxFirewallPort(ctx context.Context, id, title string, port int) Che
 	item.Status = StatusOK
 	item.Current = "未偵測到 ufw / firewalld"
 	item.Detail = "未偵測到常見防火牆管理工具；若您自行設定了 iptables／nftables，請確認已放行此連接埠。"
+	return item
+}
+
+func checkLinuxShutdownPermission() CheckItem {
+	item := CheckItem{
+		ID:          IDShutdownPerm,
+		Title:       "遠端關機權限",
+		Recommended: "已設定 Polkit 規則或具備關機權限",
+		Fixable:     false,
+	}
+	const polkitRule = "/etc/polkit-1/rules.d/50-rouse-host.rules"
+	if _, err := os.Stat(polkitRule); err == nil {
+		item.Status = StatusOK
+		item.Current = "Polkit 規則已就緒"
+		item.Detail = "已安裝 /etc/polkit-1/rules.d/50-rouse-host.rules，rouse 服務帳號可免密碼透過 systemd-logind 執行關機。"
+		return item
+	}
+	if _, err := exec.LookPath("systemctl"); err == nil {
+		item.Status = StatusWarn
+		item.Current = "未偵測到 Polkit 規則"
+		item.Detail = "桌面單一登入使用者通常可直接關機；若以 systemd 系統服務（rouse 帳號）執行，請安裝 50-rouse-host.rules 以允許免密碼關機。"
+		return item
+	}
+	item.Status = StatusUnknown
+	item.Current = "未偵測到 systemd / Polkit"
+	item.Detail = "請確認執行 Rouse Host 的帳號具備 shutdown / poweroff 執行權限。"
 	return item
 }
 

@@ -24,6 +24,7 @@ const (
 	IDNetProfile    = "net_profile"
 	IDFirewall      = "firewall"
 	IDFirewallHTTPS = "firewall_https"
+	IDShutdownPerm  = "shutdown_perm"
 	IDACPower       = "ac_power"
 	IDBIOS          = "bios"
 )

@@ -366,6 +366,9 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 		}
 		return true, 0
 
+	case "--check", "--diagnostics", "--wol-check":
+		return true, runTerminalCheck(logger)
+
 	case "--version":
 		fmt.Println(version.Clean(version.Version))
 		return true, 0
@@ -568,6 +571,56 @@ func printTerminalPairQR() error {
 	fmt.Printf("設定檔案：%s\n", cfgPath)
 	fmt.Printf("本機配對：%s\n", pairing.PairURL)
 	return nil
+}
+
+func runTerminalCheck(logger *slog.Logger) int {
+	cfgPath := config.EffectiveConfigPath()
+	cfg, cfgErr := config.LoadReadOnly(cfgPath)
+	certPath := tlscert.DefaultCertPath()
+	fp, certErr := tlscert.LoadCertFingerprint(certPath)
+
+	fmt.Println("========================================")
+	fmt.Println("  Rouse Host 執行與設定摘要")
+	fmt.Println("========================================")
+	fmt.Printf("版本編號：%s\n", version.Clean(version.Version))
+	fmt.Printf("設定檔案：%s", cfgPath)
+	if cfgErr != nil {
+		fmt.Printf("（無法讀取：%v）\n", cfgErr)
+	} else {
+		fmt.Printf("（正常；HTTP %d：%v，HTTPS %d：開啟）\n",
+			cfg.Port,
+			map[bool]string{true: "開啟", false: "關閉"}[cfg.IsHTTPAllowed()],
+			config.DefaultHTTPSPort,
+		)
+	}
+
+	fmt.Printf("HTTPS 憑證：%s", certPath)
+	if certErr != nil {
+		fmt.Printf("（無法讀取：%v）\n", certErr)
+	} else {
+		fmt.Printf("（正常，指紋 %s）\n", tlscert.ShortFingerprint(fp))
+	}
+
+	httpPort := config.DefaultPort
+	cfgMAC := ""
+	if cfgErr == nil {
+		httpPort = cfg.Port
+		cfgMAC = cfg.MAC
+	}
+	if isRouseHostRunning(httpPort) {
+		fmt.Printf("服務狀態：執行中（HTTPS %d / 本機配對 %s）\n", config.DefaultHTTPSPort, pairing.PairURL)
+	} else {
+		fmt.Println("服務狀態：未執行（可檢查 systemctl status rouse-host）")
+	}
+	fmt.Println()
+
+	checker := diagnostics.NewChecker(cfgMAC, logger)
+	rep := checker.Run(context.Background())
+	fmt.Print(diagnostics.FormatTerminalReport(rep))
+	if rep.FailCount > 0 {
+		return 1
+	}
+	return 0
 }
 
 func handlePortInUse(httpPort, httpsPort int, listenErr error, logger *slog.Logger) {

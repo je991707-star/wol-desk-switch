@@ -32,6 +32,10 @@
       </header>
 
       <main class="screen-body">
+        <div id="list-wifi-warning" class="error-card hidden">
+          <span class="error-card-text">尚未連線至 Wi-Fi，無法偵測主機</span>
+        </div>
+
         <div id="host-grid" class="host-grid"></div>
 
         <div id="list-empty" class="list-empty hidden">
@@ -74,6 +78,10 @@
       </header>
 
       <main class="screen-body detail-body">
+        <div id="detail-wifi-warning" class="error-card hidden">
+          <span class="error-card-text">尚未連線至 Wi-Fi，無法偵測主機</span>
+        </div>
+
         <!-- 非在線狀態：OFF / BOOTING / WAITING_LOGIN -->
         <div id="detail-power-stage" class="detail-power-stage hidden">
           <div class="power-circle-wrap">
