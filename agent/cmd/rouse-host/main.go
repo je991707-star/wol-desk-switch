@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
+	"github.com/skip2/go-qrcode"
 	"gopkg.in/natefinch/lumberjack.v2"
 
 	"rouse-host/internal/admin"
@@ -30,6 +34,16 @@ import (
 )
 
 func main() {
+	// Parse global --config override first so subcommands and normal startup share the same path.
+	rawArgs := os.Args[1:]
+	if cfgOverride := parseFlagValue(rawArgs, "--config"); cfgOverride != "" {
+		config.SetConfigPathOverride(cfgOverride)
+	}
+	cliArgs := stripFlagWithValue(rawArgs, "--config")
+
+	explicitHeadless := hasFlag(cliArgs, "--headless")
+	runHeadless := tray.ShouldRunHeadless(explicitHeadless)
+
 	logDir := config.DefaultLogDir()
 	_ = os.MkdirAll(logDir, 0o755)
 	logWriter := &lumberjack.Logger{
@@ -41,21 +55,25 @@ func main() {
 	}
 	defer logWriter.Close()
 
-	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{
+	var logSink io.Writer = logWriter
+	if runHeadless {
+		logSink = io.MultiWriter(logWriter, os.Stderr)
+	}
+	logger := slog.New(slog.NewTextHandler(logSink, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
 
 	// Handle one-shot CLI subcommands before starting HTTP servers or system tray.
-	if handled, exitCode := dispatchSubcommand(os.Args[1:], logger); handled {
+	if handled, exitCode := dispatchSubcommand(cliArgs, logger); handled {
 		_ = logWriter.Close()
 		os.Exit(exitCode)
 	}
 
-	openPairOnStart := hasFlag(os.Args[1:], "--open-pair")
-	logger.Info("Rouse Host starting", "version", version.Clean(version.Version), "pid", os.Getpid())
+	openPairOnStart := hasFlag(cliArgs, "--open-pair")
+	logger.Info("Rouse Host starting", "version", version.Clean(version.Version), "pid", os.Getpid(), "headless", runHeadless)
 
-	cfgPath := config.DefaultConfigPath()
+	cfgPath := config.EffectiveConfigPath()
 	cfg, migrationSource, err := config.LoadOrInitWithLegacyGo(
 		cfgPath,
 		config.LegacyGoConfigPath(),
@@ -152,6 +170,11 @@ func main() {
 
 	var pairServer *pairing.Server
 	var shutdownOnce sync.Once
+	headlessQuitCh := make(chan struct{})
+	var quitChOnce sync.Once
+	signalHeadlessQuit := func() {
+		quitChOnce.Do(func() { close(headlessQuitCh) })
+	}
 	shutdownAll := func() {
 		shutdownOnce.Do(func() {
 			logger.Info("shutting down servers")
@@ -266,7 +289,11 @@ func main() {
 		OnQuit: func() {
 			logger.Info("received loopback /quit request; shutting down")
 			shutdownAll()
-			tray.Quit()
+			if runHeadless {
+				signalHeadlessQuit()
+			} else {
+				tray.Quit()
+			}
 		},
 		Logger: logger,
 	})
@@ -277,7 +304,7 @@ func main() {
 		initialErr = fmt.Sprintf("配對頁 47802 啟動失敗：%v", pErr)
 	} else {
 		logger.Info("pairing server listening", "addr", pairing.ListenAddr)
-		if openPairOnStart {
+		if openPairOnStart && !runHeadless {
 			if oErr := tray.OpenURL(pairing.PairURL + "?first=1"); oErr != nil {
 				logger.Warn("failed to auto-open pairing page on first install", "err", oErr)
 			}
@@ -292,6 +319,20 @@ func main() {
 			logger.Info("startup WOL diagnostics completed", "failCount", rep.FailCount, "adapter", rep.AdapterName)
 		}
 	}()
+
+	if runHeadless {
+		logger.Info("running in headless mode (press Ctrl+C or send SIGTERM to stop)")
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		select {
+		case sig := <-sigCh:
+			logger.Info("received termination signal", "signal", sig.String())
+		case <-headlessQuitCh:
+		}
+		signal.Stop(sigCh)
+		shutdownAll()
+		return
+	}
 
 	tray.Run(tray.Options{
 		Port:         config.DefaultHTTPSPort,
@@ -313,9 +354,17 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 
 	cmd := strings.ToLower(strings.TrimSpace(args[0]))
 	switch cmd {
-	case "--open-pair":
-		// Runtime flag (not a one-shot subcommand); continue normal startup.
+	case "--open-pair", "--headless":
+		// Runtime flags (not one-shot subcommands); continue normal startup.
 		return false, 0
+
+	case "--pair-qr":
+		if err := printTerminalPairQR(); err != nil {
+			logger.Error("subcommand --pair-qr failed", "err", err)
+			fmt.Fprintln(os.Stderr, err)
+			return true, 1
+		}
+		return true, 0
 
 	case "--version":
 		fmt.Println(version.Clean(version.Version))
@@ -374,7 +423,7 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 		return true, 0
 
 	case "--regen-key":
-		cfgPath := config.DefaultConfigPath()
+		cfgPath := config.EffectiveConfigPath()
 		logger.Info("running subcommand", "cmd", "--regen-key")
 		if _, err := config.RegenerateAPIKey(cfgPath); err != nil {
 			logger.Error("subcommand --regen-key failed", "err", err)
@@ -410,14 +459,14 @@ func dispatchSubcommand(args []string, logger *slog.Logger) (bool, int) {
 
 	case "--fix":
 		if len(args) < 2 {
-			err := errors.New("用法：rouse-host.exe --fix <id|all>")
+			err := errors.New("用法：rouse-host --fix <id|all>")
 			logger.Error("subcommand --fix failed", "err", err)
 			fmt.Fprintln(os.Stderr, err)
 			return true, 1
 		}
 		fixID := strings.TrimSpace(args[1])
 		cfgMAC := ""
-		if cfg, err := config.LoadReadOnly(config.DefaultConfigPath()); err == nil {
+		if cfg, err := config.LoadReadOnly(config.EffectiveConfigPath()); err == nil {
 			cfgMAC = cfg.MAC
 		}
 		logger.Info("running subcommand", "cmd", "--fix", "id", fixID)
@@ -457,6 +506,68 @@ func parseFlagValue(args []string, flagName string) string {
 		}
 	}
 	return ""
+}
+
+func stripFlagWithValue(args []string, flagName string) []string {
+	out := make([]string, 0, len(args))
+	prefix := flagName + "="
+	for i := 0; i < len(args); i++ {
+		a := strings.TrimSpace(args[i])
+		if strings.EqualFold(a, flagName) {
+			if i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if len(a) > len(prefix) && strings.EqualFold(a[:len(prefix)], prefix) {
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
+
+func printTerminalPairQR() error {
+	cfgPath := config.EffectiveConfigPath()
+	cfg, err := config.LoadReadOnly(cfgPath)
+	if err != nil {
+		return fmt.Errorf("無法讀取設定檔 %s（請先執行 --init-config 或啟動 Rouse Host）：%w", cfgPath, err)
+	}
+	certPath := tlscert.DefaultCertPath()
+	fingerprint, err := tlscert.LoadCertFingerprint(certPath)
+	if err != nil {
+		return fmt.Errorf("無法讀取 HTTPS 憑證 %s（請先執行 --init-config 或啟動 Rouse Host）：%w", certPath, err)
+	}
+	hostname, _ := os.Hostname()
+	mac := ""
+	if info, mErr := netinfo.ResolvePrimary(cfg.MAC); mErr == nil {
+		mac = info.MAC
+	}
+	payload, err := json.Marshal(pairing.Info{
+		V:          2,
+		APIKey:     cfg.APIKey,
+		MAC:        mac,
+		Hostname:   hostname,
+		CertSHA256: fingerprint,
+	})
+	if err != nil {
+		return fmt.Errorf("編碼配對資訊失敗：%w", err)
+	}
+	qr, err := qrcode.New(string(payload), qrcode.Medium)
+	if err != nil {
+		return fmt.Errorf("產生 QR Code 失敗：%w", err)
+	}
+
+	fmt.Println("========================================")
+	fmt.Println("  Rouse Host 手機配對 QR Code (HTTPS)")
+	fmt.Println("========================================")
+	fmt.Print(qr.ToSmallString(false))
+	fmt.Printf("主機名稱：%s\n", hostname)
+	fmt.Printf("MAC 位址：%s\n", mac)
+	fmt.Printf("HTTPS 埠：%d\n", config.DefaultHTTPSPort)
+	fmt.Printf("設定檔案：%s\n", cfgPath)
+	fmt.Printf("本機配對：%s\n", pairing.PairURL)
+	return nil
 }
 
 func handlePortInUse(httpPort, httpsPort int, listenErr error, logger *slog.Logger) {

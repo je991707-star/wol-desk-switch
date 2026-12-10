@@ -10,9 +10,33 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"rouse-host/internal/netinfo"
 )
+
+var (
+	configPathOverrideMu sync.RWMutex
+	configPathOverride   string
+)
+
+// SetConfigPathOverride overrides the config file path for the current process (e.g. --config).
+func SetConfigPathOverride(path string) {
+	configPathOverrideMu.Lock()
+	configPathOverride = strings.TrimSpace(path)
+	configPathOverrideMu.Unlock()
+}
+
+// EffectiveConfigPath returns the overridden config path if set, otherwise DefaultConfigPath().
+func EffectiveConfigPath() string {
+	configPathOverrideMu.RLock()
+	p := configPathOverride
+	configPathOverrideMu.RUnlock()
+	if p != "" {
+		return p
+	}
+	return DefaultConfigPath()
+}
 
 const (
 	DefaultPort      = 47800

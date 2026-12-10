@@ -1,0 +1,9 @@
+// Allow only the dedicated unprivileged "rouse" system user to power off the host
+// via systemd-logind without requiring root or full sudo privileges.
+polkit.addRule(function(action, subject) {
+    if ((action.id === "org.freedesktop.login1.power-off" ||
+         action.id === "org.freedesktop.login1.power-off-multiple-sessions") &&
+        subject.user === "rouse") {
+        return polkit.Result.YES;
+    }
+});

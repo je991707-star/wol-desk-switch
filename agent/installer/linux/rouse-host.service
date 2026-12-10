@@ -1,0 +1,24 @@
+[Unit]
+Description=Rouse Host (Passive LAN Monitor & Power Control Daemon)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rouse
+Group=rouse
+ExecStart=/usr/bin/rouse-host --headless --config /etc/rouse-host/config.json
+Restart=on-failure
+RestartSec=5s
+Environment=ROUSE_CONFIG_PATH=/etc/rouse-host/config.json
+Environment=ROUSE_LOG_DIR=/var/log/rouse-host
+
+# Hardening (keep access to /sys, nvidia-smi, and logind poweroff via Polkit)
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/rouse-host /var/log/rouse-host
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

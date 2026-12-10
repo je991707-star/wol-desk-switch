@@ -27,14 +27,14 @@ const (
 	KeyFileName  = "server.key"
 )
 
-// DefaultCertPath returns the default PEM certificate path (C:\ProgramData\Rouse\server.crt on Windows).
+// DefaultCertPath returns the default PEM certificate path (same directory as config.json).
 func DefaultCertPath() string {
-	return filepath.Join(filepath.Dir(config.DefaultConfigPath()), CertFileName)
+	return filepath.Join(filepath.Dir(config.EffectiveConfigPath()), CertFileName)
 }
 
-// DefaultKeyPath returns the default PEM private key path (C:\ProgramData\Rouse\server.key on Windows).
+// DefaultKeyPath returns the default PEM private key path (same directory as config.json).
 func DefaultKeyPath() string {
-	return filepath.Join(filepath.Dir(config.DefaultConfigPath()), KeyFileName)
+	return filepath.Join(filepath.Dir(config.EffectiveConfigPath()), KeyFileName)
 }
 
 // CertBundle holds an in-memory TLS certificate along with its lowercase hex SHA-256 DER fingerprint.
@@ -146,6 +146,19 @@ func LoadFromFiles(certPath, keyPath string) (*CertBundle, error) {
 		KeyPEM:      keyPEM,
 		Fingerprint: FingerprintDER(tlsCert.Certificate[0]),
 	}, nil
+}
+
+// LoadCertFingerprint reads only the public PEM certificate and returns its lowercase hex SHA-256 DER fingerprint.
+func LoadCertFingerprint(certPath string) (string, error) {
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		return "", fmt.Errorf("read cert %s: %w", certPath, err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil || len(block.Bytes) == 0 {
+		return "", fmt.Errorf("invalid PEM certificate in %s", certPath)
+	}
+	return FingerprintDER(block.Bytes), nil
 }
 
 // LoadOrGenerate loads existing certPath/keyPath without overwriting them.

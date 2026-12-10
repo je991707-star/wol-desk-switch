@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Rouse Host
+Comment=Rouse Wake-on-LAN & Hardware Monitor Host
+Exec=/usr/bin/rouse-host
+Icon=rouse-host
+Terminal=false
+Categories=Utility;System;
+StartupNotify=false

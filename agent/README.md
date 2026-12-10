@@ -116,16 +116,45 @@ $env:GOOS = "linux";   $env:GOARCH = "amd64"; go build ./...
 
 ---
 
-## 5. 未來移植至 macOS / Linux 需補齊的檔案
+## 5. Linux x64 版（Debian `.deb` 與跨發行版 `.tar.gz`）
 
-目前結構已透過檔名後綴與 build tag 隔離平台程式碼，非 Windows 平台皆可編譯且不支援功能回傳 `ErrNotSupported`（不 panic）。未來要完整支援 macOS／Linux 時，只需補齊以下檔案：
+Linux x64 版以 `CGO_ENABLED=0` 靜態編譯（無 glibc 版本相依），同一份執行檔同時支援 **Headless `systemd` 系統服務**（含 Polkit 最小權限關機規則與 `--pair-qr` 終端機 QR Code）與 **桌面系統匣模式**（無桌面／D-Bus 時自動切換 headless），並支援 NVIDIA（`nvidia-smi`）與 AMD（`/sys/class/drm` sysfs）GPU 監控、實體磁碟過濾與 `ethtool` WOL 診斷／持久化修正。
 
-| 功能 | macOS (`darwin`) | Linux (`linux`) |
+### 一鍵跨平台建置（Windows PowerShell）
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\agent\installer\linux\build-linux.ps1"
+# 輸出：
+#   dist\rouse-host_<版本>_amd64.deb              (Debian / Ubuntu / Mint)
+#   dist\rouse-host-<版本>-linux-amd64.tar.gz     (通用 x64 Linux：Fedora / Arch / openSUSE / Debian)
+```
+
+### 安裝方式（Linux 主機端）
+- **Debian / Ubuntu / Mint**：
+  ```bash
+  sudo apt install ./rouse-host_<版本>_amd64.deb
+  sudo rouse-host --pair-qr
+  ```
+- **其他 x64 Linux 發行版（Fedora / Arch / openSUSE 等）**：
+  ```bash
+  tar -xzf rouse-host-<版本>-linux-amd64.tar.gz
+  cd rouse-host-<版本>-linux-amd64
+  sudo ./install.sh                  # 預設：systemd Headless 系統服務（含 Polkit 關機授權）
+  # 或桌面使用者模式：./install.sh --mode=desktop
+  # 或兩者皆安裝：sudo ./install.sh --mode=both
+  ```
+
+---
+
+## 6. 未來移植至 macOS 需補齊的檔案
+
+目前結構已透過檔名後綴與 build tag 隔離平台程式碼（Windows 與 Linux x64 皆已完整實作，macOS 可編譯且不支援功能回傳 `ErrNotSupported`）：
+
+| 功能 | macOS (`darwin`) | Linux (`linux`, 已完成) |
 |---|---|---|
-| 關機／取消關機 | `internal/power/power_darwin.go` | `internal/power/power_linux.go` |
-| 開機自動啟動 | `internal/autostart/autostart_darwin.go`（`~/Library/LaunchAgents/`） | `internal/autostart/autostart_linux.go`（`~/.config/autostart/*.desktop`） |
-| 系統維護子指令 | `internal/admin/admin_other.go`（拆 `admin_darwin.go`） | `internal/admin/admin_other.go`（拆 `admin_linux.go`） |
-| WOL 設定檢查 | `internal/diagnostics/diagnostics_other.go`（目前回傳不支援） | `internal/diagnostics/diagnostics_other.go`（可依 `ethtool` 擴充） |
-| GPU 指標（選用） | `internal/metrics/gpu_other.go`（可拆 `gpu_darwin.go`） | `internal/metrics/gpu_other.go`（可拆 `gpu_linux.go`，支援 NVML / sysfs） |
-| 系統確認對話框 | `internal/tray/dialog_other.go`（拆 `dialog_darwin.go`） | `internal/tray/dialog_other.go`（拆 `dialog_linux.go`） |
-| 安裝封裝 | `installer/darwin/` | `installer/linux/` |
+| 關機／取消關機 | `internal/power/power_darwin.go` | `internal/power/power_linux.go` + `power_scheduler.go` |
+| 開機自動啟動 | `internal/autostart/autostart_darwin.go`（`~/Library/LaunchAgents/`） | `internal/autostart/autostart_linux.go`（`~/.config/autostart/*.desktop`）＋ `systemd` |
+| 系統維護子指令 | `internal/admin/admin_other.go`（拆 `admin_darwin.go`） | `internal/admin/admin_linux.go`（`ufw`/`firewalld`/`pkexec`） |
+| WOL 設定檢查 | `internal/diagnostics/diagnostics_other.go` | `internal/diagnostics/diagnostics_linux.go` + `fix_linux.go`（`ethtool`＋持久化） |
+| GPU 指標（選用） | `internal/metrics/gpu_other.go`（可拆 `gpu_darwin.go`） | `internal/metrics/gpu_linux.go`（NVIDIA `nvidia-smi` + AMD sysfs） |
+| 系統確認對話框 | `internal/tray/dialog_other.go`（拆 `dialog_darwin.go`） | Headless 自動偵測 + 桌面 `StatusNotifierItem` |
+| 安裝封裝 | `installer/darwin/` | `installer/linux/`（`.deb` + 通用 `.tar.gz` + `install.sh`） |
