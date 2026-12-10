@@ -30,18 +30,18 @@
 
 ### 前端介面（`android/app/src/main/assets/ui/`）
 - `index.html`：Rouse 暖紙白（`#EFEDE7`）離線直向介面（依 390×884 設計稿比例換算至 360×640，移除橫向版面），包含四個畫面與三個底部面板：
-  - **主機列表**：固定頁首（標題「主機」＋右上「＋」）、2 欄正方形面板格狀排列（依狀態顯示右上動作鍵與左下 CPU 圓環／12 段開機進度環／「—」）、橫跨兩欄且位於出錯列下方的錯誤卡片（一般錯誤 5 秒自動消失；401 金鑰失效或憑證指紋不符持續顯示「API Key 已失效，請重新掃描」／「主機憑證已變更，請重新掃描」並提供「重新掃描」鍵），以及無主機時的空狀態頁。
+  - **主機列表**：固定頁首（標題「主機」＋右上「重新整理」與「＋」）、2 欄正方形面板格狀排列（依狀態顯示右上動作鍵與左下 CPU 圓環／12 段開機進度環／「—」；僅 `ONLINE` 狀態可點擊進入主機詳情，關機狀態僅可透過右上角電源鍵開機）、橫跨兩欄且位於出錯列下方的錯誤卡片（一般錯誤 5 秒自動消失；401 金鑰失效或憑證指紋不符持續顯示「API Key 已失效，請重新掃描」／「主機憑證已變更，請重新掃描」並提供「重新掃描」鍵），以及無主機時的空狀態頁。
   - **主機詳情**：固定頁首（一律顯示返回箭頭，2 台以上於主機名稱旁顯示下拉箭頭供切換主機、僅 1 台時隱藏且不可點擊，右側齒輪進設定）、非在線狀態顯示中央大圓形電源鍵（`BOOTING` 外圈 16 段 SVG 進度環、`WAITING_LOGIN` 灰顯並附提示文字）、`ONLINE`／`SHUTTING_DOWN` 顯示圓角 CPU／GPU 20 格分段面板與細線分隔數據面板（記憶體、顯示記憶體、磁碟、下載／上傳、開機時間，不顯示溫度），固定頁尾為 2 秒橫向填滿「長按關機」膠囊按鈕（`SHUTTING_DOWN`、金鑰失效或憑證不符時停用）與 LED 狀態列（`SHUTTING_DOWN` 紅燈閃爍且面板降透明度）。
   - **主機設定**：固定頁首（返回＋主機名稱＋儲存圖示）、第一張圓角表單面板（主機名稱、MAC、API Key 圓點遮蔽＋末 4 碼膠囊與眼睛／複製按鈕）、緊接 API Key 欄位下方的「重新掃描 QR Code」膠囊按鈕與舊版 HTTP 主機提示卡片（`#settings-https-hint`「建議重新掃描以啟用加密連線」）、第二張圓角表單面板（固定 IP／廣播位址／開機逾時）、預設收合之「進階選項」（即時更新解析 IP／最後 ping／最後 `/health`），以及底部「刪除此主機」。
   - **新增主機**：固定頁首（返回＋「新增主機」）、頂部「掃描 QR Code」膠囊按鈕、手動輸入表單（即時驗證與行內橘色錯誤文字，API Key 填寫後轉遮蔽膠囊），固定頁尾為「新增」按鈕。
   - **底部面板與提示**：以 div 遮罩實作「切換主機」、「關機確認」、「刪除確認」底部面板與一次性 Toast 提示。
 - `style.css`：集中於 `:root` 的 CSS 變數（色碼、圓角、間距、元件尺寸、字級皆依 `390×884` 設計稿像素量測定義）與純 Flexbox 直向樣式（零外部依賴、無橫向媒體查詢、不使用 flex `gap`、CSS Grid、`aspect-ratio`、`inset`、`:is()`/`:where()`、`backdrop-filter`），於 `<= 389px`（含 A3 `360×640`）以 `html { zoom: 0.923077; }` 整體等比例縮放；2 欄格狀以 Flexbox＋margin 實作、正方形面板以 `padding-bottom: 100%` 實作，相容 Android 7.0 內建 WebView（Chrome 51 基準）。
-- `app.js`：純 ES5 前端邏輯，管理四畫面路由渲染、每主機錯誤卡片 5 秒自動關閉（`apiKeyInvalid` 與 `certMismatch` 持續顯示並提供「重新掃描」）、`window.onHostMetrics(...)` 增量 DOM 更新（列表 CPU 圓環與詳細畫面 CPU／GPU／規格表皆不重建 DOM）、2 秒長按關機（提前放開即時取消）、QR v1／v2（含 `certSha256`）掃描自動填入與重複 MAC 更新／跨主機重掃防呆、舊版 HTTP 主機加密連線建議提示、設定頁與新增主機表單驗證，以及多主機 `AndroidBridge` 雙向通訊。
+- `app.js`：純 ES5 前端邏輯，管理四畫面路由渲染（主機列表與切換主機面板僅允許 `ONLINE` 主機進入詳情，首頁重整按鈕觸發旋轉回饋並呼叫 `onRefreshAll`）、每主機錯誤卡片 5 秒自動關閉（`apiKeyInvalid` 與 `certMismatch` 持續顯示並提供「重新掃描」）、`window.onHostMetrics(...)` 增量 DOM 更新（列表 CPU 圓環與詳細畫面 CPU／GPU／規格表皆不重建 DOM）、2 秒長按關機（提前放開即時取消）、QR v1／v2（含 `certSha256`）掃描自動填入與重複 MAC 更新／跨主機重掃防呆、舊版 HTTP 主機加密連線建議提示、設定頁與新增主機表單驗證，以及多主機 `AndroidBridge` 雙向通訊。
 
 ### 應用程式碼（`android/app/src/main/java/com/wol/rouse/`）
-- `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描與 `certSha256` 傳遞、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態（含 `certMismatch`、`hasCertPin`）與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
-- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 且 `!authBlocked` 之主機每 2 秒輪詢、主機列表對所有 `ONLINE` 且 `!authBlocked` 之主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；任一需驗證 API 收到 401 派發 `AuthFailed`，任一 HTTPS 請求發生憑證指紋不符派發 `CertMismatch`（兩者皆立即停止 `/metrics` 與關機請求、不退回 HTTP）；新增主機或重掃 QR Code 時若 MAC 與既有主機相同則更新其 Key、名稱與 `certSha256` 並派發 `AuthRecovered`／`CertRecovered` 自動恢復連線。
-- `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），含 `apiKeyInvalid`、`certMismatch`、`authBlocked` 欄位與 `AuthFailed`／`AuthRecovered`／`CertMismatch`／`CertRecovered`／`ClearError` 事件及主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
+- `MainActivity.kt`：應用程式入口，負責直向沉浸式全螢幕、`FLAG_KEEP_SCREEN_ON`、`onStart` / `onStop` 前景生命週期通知、載入本地 WebView、多主機 `AndroidBridge`（`@JavascriptInterface`，支援畫面切換、全部主機手動立即重整 `onRefreshAll`、帶 `hostId` 之開關機／錯誤清除／設定儲存／刪除、新增主機、`mode`/`hostId` QR 掃描與 `certSha256` 傳遞、剪貼簿複製與震動）、以 `window.renderAppState(...)` 推送多主機狀態（含 `certMismatch`、`hasCertPin`）與診斷、以 `window.onHostMetrics(...)` 推送各主機監控快照、ZXing 直向鎖定 QR Code 掃描與系統返回鍵處理。
+- `HostViewModel.kt`：單一 ViewModel + `StateFlow`，管理多主機狀態映射（`Map<hostId, HostMachineState>`）與四畫面導覽（不論主機數量，首次開啟、新增完成與刪除主機後一律回到主機列表；`selectHost` 依 `HostStateMachine.canOpenDetail` 僅允許 `ONLINE` 主機進入詳情，並提供 `refreshAllHosts` 立即觸發所有主機健康檢查與指標重整）；每台主機獨立執行 IP 解析、每 5 秒 `GET /health` 與 ICMPv4 ping 輪詢、開關機逾時與 WOL／關機操作；`/metrics` 依畫面與前景切換：詳細畫面對目前顯示且 `ONLINE` 且 `!authBlocked` 之主機每 2 秒輪詢、主機列表對所有 `ONLINE` 且 `!authBlocked` 之主機每 5 秒輪詢（供 CPU 圓環）、設定／新增頁與背景狀態全面停止；任一需驗證 API 收到 401 派發 `AuthFailed`，任一 HTTPS 請求發生憑證指紋不符派發 `CertMismatch`（兩者皆立即停止 `/metrics` 與關機請求、不退回 HTTP）；新增主機或重掃 QR Code 時若 MAC 與既有主機相同則更新其 Key、名稱與 `certSha256` 並派發 `AuthRecovered`／`CertRecovered` 自動恢復連線。
+- `state/HostStateMachine.kt`：Pure Kotlin 五狀態機 reducer（`OFF` / `BOOTING` / `WAITING_LOGIN` / `ONLINE` / `SHUTTING_DOWN`）與多主機隔離包裝 `MultiHostStateReducer`（`Map<hostId, HostMachineState>`），含 `canOpenDetail`（僅 `ONLINE` 回傳 `true`）、`apiKeyInvalid`、`certMismatch`、`authBlocked` 欄位與 `AuthFailed`／`AuthRecovered`／`CertMismatch`／`CertRecovered`／`ClearError` 事件及主機清單同步，單一主機邏輯由 `/health`、ICMP ping 與開關機操作驅動，處理開關機逾時、登入等待與連續 3 次失敗退回 `OFF`。
 - `wol/MacAddress.kt`：Pure Kotlin MAC 位址解析、格式驗證（接受 `:` 或 `-` 分隔與 1–2 位十六進位）與正規化（轉大寫、統一 `:`、補齊前導 0）。
 - `wol/MagicPacket.kt`：Pure Kotlin 102-byte Magic Packet payload 建構，以及取得／釋放 `WifiManager.MulticastLock` 並透過 UDP 廣播至 port 9 與 7（各 3 次、間隔 100ms）的傳送實作。
 - `wol/PairingQrParser.kt`：Pure Kotlin QR Code 配對內容解析器，支援舊版 v1 JSON（`apiKey`、`mac`、`hostname`，相容舊 `token`）、v2 JSON（`v = 2` 與必填 64 碼 hex `cert_sha256`，缺漏或無效則拒絕）與純文字 API Key。
@@ -62,7 +62,7 @@
 - `network/PingOutputParserTest.kt`：Android `/system/bin/ping` RTT 時間解析與無回應測試。
 - `network/NetworkMathTest.kt`：IPv4 驗證、DHCP little-endian 廣播位址計算、遮罩驗證與子網掃描範圍測試。
 - `network/ArpParserTest.kt`：`/proc/net/arp` 解析、單字元 hex MAC 正規化、不完整項目過濾與介面優先序測試。
-- `state/HostStateMachineTest.kt`：五狀態機 reducer 全轉換路徑（含 `WAITING_LOGIN` 與 `PingSucceeded`）、開機／關機逾時、API Key 失效與 `CertMismatch` 狀態阻擋及恢復、手動開機偵測、連續 3 次失敗退回 `OFF`，以及多主機狀態隔離與單機開機失敗不影響他機測試。
+- `state/HostStateMachineTest.kt`：五狀態機 reducer 全轉換路徑（含 `WAITING_LOGIN` 與 `PingSucceeded`）、`canOpenDetail` 僅放行 `ONLINE` 檢查、開機／關機逾時、API Key 失效與 `CertMismatch` 狀態阻擋及恢復、手動開機偵測、連續 3 次失敗退回 `OFF`，以及多主機狀態隔離與單機開機失敗不影響他機測試。
 
 ---
 

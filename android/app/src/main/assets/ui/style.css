@@ -268,6 +268,31 @@ input {
   fill: none;
 }
 
+.svg-icon-reload {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.icon-btn.is-spinning .svg-icon-reload {
+  -webkit-animation: reloadSpin 500ms ease-out 1;
+  animation: reloadSpin 500ms ease-out 1;
+}
+
+@-webkit-keyframes reloadSpin {
+  0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+  100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+}
+
+@keyframes reloadSpin {
+  0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+  100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+}
+
 .svg-icon-back {
   width: 18px;
   height: 18px;
@@ -1597,6 +1622,15 @@ input {
 
 .sheet-host-row:active {
   opacity: 0.65;
+}
+
+.sheet-host-row.is-disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.sheet-host-row.is-disabled:active {
+  opacity: 0.48;
 }
 
 .sheet-host-left {

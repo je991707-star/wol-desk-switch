@@ -609,8 +609,9 @@
     var box = document.createElement("div");
     box.className = "host-tile-box";
 
+    var canOpenDetail = host.status === "ONLINE";
     var tile = document.createElement("div");
-    tile.className = "host-tile is-clickable";
+    tile.className = canOpenDetail ? "host-tile is-clickable" : "host-tile";
 
     // Top row
     var top = document.createElement("div");
@@ -683,12 +684,14 @@
     tile.appendChild(top);
     tile.appendChild(bottom);
 
-    tile.addEventListener("click", function () {
-      var b = bridge();
-      if (b && b.onSelectHost) {
-        b.onSelectHost(host.id);
-      }
-    });
+    if (canOpenDetail) {
+      tile.addEventListener("click", function () {
+        var b = bridge();
+        if (b && b.onSelectHost) {
+          b.onSelectHost(host.id);
+        }
+      });
+    }
 
     box.appendChild(tile);
     col.appendChild(box);
@@ -1592,13 +1595,18 @@
           row.appendChild(createCheckSvg());
         }
 
-        row.addEventListener("click", function () {
-          closeAllSheets();
-          var b = bridge();
-          if (b && b.onSelectHost) {
-            b.onSelectHost(h.id);
-          }
-        });
+        if (h.status === "ONLINE") {
+          row.addEventListener("click", function () {
+            closeAllSheets();
+            var b = bridge();
+            if (b && b.onSelectHost) {
+              b.onSelectHost(h.id);
+            }
+          });
+        } else {
+          row.disabled = true;
+          row.className = "sheet-host-row is-disabled";
+        }
 
         sheetSwitchList.appendChild(row);
       })(appState.hosts[i]);
@@ -1818,6 +1826,25 @@
   }
 
   // ==================== 綁定靜態事件 ====================
+  var btnListReload = document.getElementById("btn-list-reload");
+  var reloadSpinTimer = null;
+  if (btnListReload) {
+    btnListReload.addEventListener("click", function () {
+      btnListReload.classList.remove("is-spinning");
+      void btnListReload.offsetWidth;
+      btnListReload.classList.add("is-spinning");
+      if (reloadSpinTimer) {
+        clearTimeout(reloadSpinTimer);
+      }
+      reloadSpinTimer = setTimeout(function () {
+        btnListReload.classList.remove("is-spinning");
+        reloadSpinTimer = null;
+      }, 520);
+      var b = bridge();
+      if (b && b.onRefreshAll) b.onRefreshAll();
+    });
+  }
+
   document.getElementById("btn-list-add").addEventListener("click", function () {
     var b = bridge();
     if (b && b.onOpenAddHost) b.onOpenAddHost();

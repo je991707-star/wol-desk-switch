@@ -364,4 +364,13 @@ class HostStateMachineTest {
         assertFalse(state.authBlocked)
         assertNull(state.errorMessage)
     }
+
+    @Test
+    fun onlyOnlineStatusCanOpenDetailScreen() {
+        assertTrue(HostStateMachine.canOpenDetail(HostStatus.ONLINE))
+        assertFalse(HostStateMachine.canOpenDetail(HostStatus.OFF))
+        assertFalse(HostStateMachine.canOpenDetail(HostStatus.BOOTING))
+        assertFalse(HostStateMachine.canOpenDetail(HostStatus.WAITING_LOGIN))
+        assertFalse(HostStateMachine.canOpenDetail(HostStatus.SHUTTING_DOWN))
+    }
 }

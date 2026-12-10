@@ -243,8 +243,21 @@ class HostViewModel(
         _uiState.update { it.copy(detectedBroadcast = detected) }
     }
 
+    fun refreshAllHosts() {
+        refreshDetectedBroadcast()
+        if (!isInForeground) return
+        syncHealthPolling(immediate = true)
+        for ((_, job) in metricsPollingJobs.values) {
+            job.cancel()
+        }
+        metricsPollingJobs.clear()
+        syncMetricsPolling()
+    }
+
     fun selectHost(hostId: String) {
-        if (_uiState.value.hostById(hostId) == null) return
+        val snap = _uiState.value
+        if (snap.hostById(hostId) == null) return
+        if (!HostStateMachine.canOpenDetail(snap.machineFor(hostId).status)) return
         _uiState.update {
             it.copy(
                 selectedHostId = hostId,

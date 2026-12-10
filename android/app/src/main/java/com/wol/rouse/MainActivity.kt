@@ -268,6 +268,11 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun onRefreshAll() {
+            runOnUiThread { viewModel.refreshAllHosts() }
+        }
+
+        @JavascriptInterface
         fun onOpenList() {
             runOnUiThread { viewModel.openList() }
         }

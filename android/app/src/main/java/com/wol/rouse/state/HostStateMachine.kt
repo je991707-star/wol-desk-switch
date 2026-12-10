@@ -50,6 +50,8 @@ object HostStateMachine {
     const val API_KEY_INVALID_MESSAGE = "API Key 已失效，請重新掃描"
     const val CERT_MISMATCH_MESSAGE = "主機憑證已變更，請重新掃描"
 
+    fun canOpenDetail(status: HostStatus): Boolean = status == HostStatus.ONLINE
+
     private fun preservedAuthError(state: HostMachineState): String? = when {
         state.certMismatch -> CERT_MISMATCH_MESSAGE
         state.apiKeyInvalid -> API_KEY_INVALID_MESSAGE
